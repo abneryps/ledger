@@ -447,7 +447,8 @@ function demoSeed() {
   const A = (id, name, type, nature, cur = 'TWD') => ({ id, ledger_id: L, name, account_type: type, nature, currency: cur, hidden: false, sort_order: id, memo: null });
   const accounts = [A(1, '現金', 'cash', 'asset'), A(2, '悠遊付', 'e_wallet', 'asset'), A(3, '台新 Richart', 'bank', 'asset'), A(4, '國泰 CUBE 卡', 'credit_card', 'liability'),
     A(5, '元大台灣50', 'stock', 'asset'), A(6, '美金現金', 'cash', 'asset', 'USD'), A(7, '應收款項', 'receivable', 'receivable'), A(8, '應付款項', 'payable', 'liability'),
-    A(9, '台積電 2330', 'stock', 'asset'), A(10, '00878 定期定額', 'fund', 'asset'), A(11, '國泰證券 交割戶', 'investment', 'asset')];
+    A(9, '台積電 2330', 'stock', 'asset'), A(10, '00878 定期定額', 'fund', 'asset'), A(11, '國泰證券 交割戶', 'investment', 'asset'),
+    A(12, '越南盾', 'cash', 'asset', 'VND'), A(13, '日幣', 'cash', 'asset', 'JPY'), A(14, '應收款項（VND）', 'receivable', 'receivable', 'VND')];
   Object.assign(accounts[3], { statement_day: 5, due_day: 20 });
   const categories = []; let cid = 1;
   const cat = (name, kind, parent = null, inv = false) => { const c = { id: cid++, ledger_id: L, name, kind, parent_id: parent, sort_order: cid, hidden: false, is_investment: inv }; categories.push(c); return c.id; };
@@ -464,7 +465,8 @@ function demoSeed() {
   const transactions = []; let tid = 1;
   const T = (kind, date, acc, amount, o = {}) => transactions.push({ id: tid++, ledger_id: L, kind, occurred_at: date.toISOString(), account_id: acc, to_account_id: o.to ?? null,
     amount, to_amount: o.to_amount ?? (o.to ? amount : null), category_id: o.cat ?? null, memo: o.memo ?? null, counterparty_id: o.cp ?? null,
-    quantity: o.qty ?? null, unit_price: o.price ?? null, fee: o.fee ?? null, tax: o.tax ?? null, trade_side: o.side ?? null });
+    quantity: o.qty ?? null, unit_price: o.price ?? null, fee: o.fee ?? null, tax: o.tax ?? null, trade_side: o.side ?? null,
+    project_id: o.pj ?? null, split_id: o.sid ?? null, split_total: o.stot ?? null });
   const at = (n, h, m = 0) => { const d = new Date(); d.setDate(d.getDate() - n); d.setHours(h, m, 0, 0); return d; };
   T('opening_balance', at(130, 9), 1, 4000); T('opening_balance', at(130, 9), 2, 500); T('opening_balance', at(130, 9), 3, 68000);
   T('opening_balance', at(130, 9), 5, 120000); T('opening_balance', at(130, 9), 6, 300);
@@ -513,6 +515,30 @@ function demoSeed() {
   T('transfer', at(50, 18), 7, 500, { to: 1, memo: '朋友還' });
   T('transfer', at(70, 12), 4, 1800, { to: 7, memo: '團購代墊' });
   T('expense', at(9, 13), 6, 18.5, { cat: meal, memo: '出差午餐' }); T('expense', at(8, 20), 6, 42, { cat: party, memo: '出差聚餐' }); T('income', at(4, 9), 6, 1.25, { cat: interest, memo: '外幣存款利息' });
+  // 外幣＋專案示範：越南旅行（台幣→美金→越南盾，和小美分攤），東京小旅行（台幣→日幣）
+  T('transfer', at(16, 11), 3, 9600, { to: 6, to_amount: 300, memo: '換美金' });
+  T('transfer', at(11, 10), 6, 300, { to: 12, to_amount: 7650000, memo: '機場換越南盾' });
+  T('expense', at(20, 21), 4, 8600, { cat: pub, pj: 1, memo: '河內來回機票' });
+  T('expense', at(11, 15), 4, 6200, { cat: daily, pj: 1, memo: '飯店 3 晚（VND 4,960,000）' });
+  T('expense', at(11, 8), 12, 150000, { cat: meal, pj: 1, memo: '河粉 Pho' });
+  T('expense', at(11, 14), 12, 90000, { cat: snack, pj: 1, memo: '雞蛋咖啡' });
+  T('expense', at(10, 10), 12, 120000, { cat: taxi, pj: 1, memo: 'Grab' });
+  T('expense', at(10, 16), 12, 480000, { cat: clothes, pj: 1, memo: '條紋 T-Shirt' });
+  T('expense', at(10, 20), 12, 600000, { cat: meal, pj: 1, memo: '晚餐（和小美分攤）', sid: 'demo-split-1', stot: 1200000 });
+  T('transfer', at(10, 20), 12, 600000, { to: 14, cp: 1, pj: 1, memo: '晚餐 小美的份', sid: 'demo-split-1' });
+  T('expense', at(9, 13), 12, 400000, { cat: party, pj: 1, memo: '洗頭（和小美分攤）', sid: 'demo-split-2', stot: 800000 });
+  T('transfer', at(9, 13), 12, 400000, { to: 14, cp: 1, pj: 1, memo: '洗頭 小美的份', sid: 'demo-split-2' });
+  T('expense', at(9, 18), 12, 320000, { cat: snack, pj: 1, memo: '果乾伴手禮' });
+  T('expense', at(10, 12), 8, 450, { cat: meal, cp: 1, pj: 1, memo: '小美先付的午餐（我的份）', sid: 'demo-split-3', stot: 900 });
+  T('expense', at(9, 20), 12, 500000, { cat: party, pj: 1, memo: '水上木偶戲（三人）', sid: 'demo-split-4', stot: 1500000 });
+  T('transfer', at(9, 20), 12, 500000, { to: 14, cp: 1, pj: 1, memo: '木偶戲 小美的份', sid: 'demo-split-4' });
+  T('transfer', at(9, 20), 12, 500000, { to: 14, cp: 2, pj: 1, memo: '木偶戲 阿凱的份', sid: 'demo-split-4' });
+  T('transfer', at(66, 10), 3, 21000, { to: 13, to_amount: 100000, memo: '換日幣' });
+  T('expense', at(64, 12), 13, 1200, { cat: meal, pj: 2, memo: '拉麵' });
+  T('expense', at(64, 9), 13, 2000, { cat: pub, pj: 2, memo: '電車一日券' });
+  T('expense', at(63, 15), 13, 8000, { cat: clothes, pj: 2, memo: 'UNIQLO' });
+  T('expense', at(63, 19), 13, 3000, { cat: party, pj: 2, memo: '展望台門票' });
+  T('expense', at(65, 20), 4, 7800, { cat: pub, pj: 2, memo: '東京來回機票' });
   // 每月 20 號全額繳上期（5 號結帳）的信用卡帳單
   for (let n = 125; n >= 0; n--) { const d = at(n, 10); if (d.getDate() !== 20) continue;
     const cut = new Date(d.getFullYear(), d.getMonth(), 6).toISOString();
@@ -528,7 +554,7 @@ function demoSeed() {
     { id: 1, ledger_id: L, name: '房租', kind: 'expense', account_id: 3, to_account_id: null, category_id: rent, amount: 15000, memo: null, freq: 'monthly', days: [1], month: null, every: 1, start_date: ymd(at(40, 0)), end_date: null, done_until: ymd(at(40, 0)), handled: [], active: true },
     { id: 2, ledger_id: L, name: '00878 定期定額', kind: 'invest', account_id: 3, to_account_id: 10, category_id: null, amount: 3000, memo: '定期定額', freq: 'monthly', days: [6, 16], month: null, every: 1, start_date: ymd(at(40, 0)), end_date: null, done_until: ymd(at(20, 0)), handled: [], active: true },
     { id: 3, ledger_id: L, name: 'Netflix', kind: 'expense', account_id: 4, to_account_id: null, category_id: party, amount: 390, memo: null, freq: 'monthly', days: [12], month: null, every: 1, start_date: ymd(at(5, 0)), end_date: null, done_until: null, handled: [], active: true }];
-  return { ledgers, accounts, categories, counterparties, payees: [], projects: [], transactions, member_prefs: [], recurring, ledger_members: [{ ledger_id: L, user_id: 'demo', role: 'owner' }] };
+  return { ledgers, accounts, categories, counterparties, payees: [], projects: [{ id: 1, ledger_id: L, name: '越南旅行', memo: null, hidden: false, sort_order: null }, { id: 2, ledger_id: L, name: '東京小旅行', memo: null, hidden: false, sort_order: null }], transactions, member_prefs: [], recurring, ledger_members: [{ ledger_id: L, user_id: 'demo', role: 'owner' }] };
 }
 function makeDemo(empty = false) {
   const db = demoSeed();
@@ -792,6 +818,7 @@ const LOAN = {
 function loanType(t) {
   if (t.kind !== 'transfer') return null;
   const A = acct(t.account_id), B = acct(t.to_account_id);
+  if (isDebt(A) && isDebt(B)) return null;   // 外幣欠款換算台幣
   if (isRec(B)) return 'lend'; if (isRec(A)) return 'collect';
   if (isPay(A)) return 'borrow'; if (isPay(B)) return 'repay';
   return null;
@@ -1379,7 +1406,7 @@ function journal(t) {
 function txRow(t, { showDate = false, selectable = false, accountId = null, person = false, prev = null } = {}) {
   const A = acct(t.account_id), B = acct(t.to_account_id), lt = loanType(t);
   const cp = t.counterparty_id ? S.cpMap.get(t.counterparty_id) : null;
-  let title, cls, dot, amtHtml, plHtml = '', plainAmt = false;
+  let title, cls, dot, amtHtml, plHtml = '', plainAmt = false, fxSide = null;
   const d = new Date(t.occurred_at);
   const when = showDate ? '' : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
   // 有日期的清單（帳戶明細、投資紀錄…）：左側日期欄，同一天的後續紀錄顯示「〃」
@@ -1406,17 +1433,20 @@ function txRow(t, { showDate = false, selectable = false, accountId = null, pers
     title = L.label + ' · ' + (cp ? cp.name : '未指定對象'); cls = 'loan'; dot = L.label[0];
     amount = L.dir === 'out' ? t.amount : (t.to_amount ?? t.amount); cur = mine?.currency; sign = L.dir === 'out' ? '−' : '+';
   } else if (t.kind === 'expense') {
-    title = catLabel(t.category_id) || '支出'; cls = isPay(A) ? 'loan' : (t.amount < 0 ? 'inc' : 'exp'); dot = (title[0] || '支');
-    if (t.amount < 0) title += ' · 退款沖銷';
+    title = catLabel(t.category_id) || '支出'; cls = isDebt(A) ? 'loan' : (t.amount < 0 ? 'inc' : 'exp'); dot = (title[0] || '支');
+    if (isRec(A)) { title = `記應收 · ${cp ? cp.name : ''}（沖 ${title}）`; dot = '收'; }
+    else if (t.amount < 0) title += ' · 退款沖銷';
     if (isPay(A)) title += ' · ' + (cp ? cp.name + '代付' : '他人代付');
   } else if (t.kind === 'income') {
     title = catLabel(t.category_id) || '收入'; cls = t.amount < 0 ? 'exp' : 'inc'; dot = (title[0] || '收');
     if (isInv(B)) title += ' · ' + B.name;
     if (t.amount < 0) title += ' · 沖回';
   } else if (t.kind === 'transfer') {
-    title = isInv(B) ? '轉入投資' : isInv(A) ? '投資轉出' : '轉帳'; cls = 'tr'; dot = '轉';
+    title = isInv(B) ? '轉入投資' : isInv(A) ? '投資轉出' : isDebt(A) && isDebt(B) ? '外幣欠款換算台幣' : '轉帳'; cls = isDebt(A) && isDebt(B) ? 'loan' : 'tr'; dot = isDebt(A) && isDebt(B) ? '換' : '轉';
+    if (A && B && A.currency !== B.currency) fxSide = { from: [A.currency, +t.amount], to: [B.currency, +(t.to_amount ?? t.amount)] };
   } else {
     title = t.kind === 'opening_balance' ? '期初餘額' : '餘額調整'; cls = 'tr'; dot = t.kind === 'opening_balance' ? '初' : '調';
+    if (t.kind === 'balance_adjustment' && isDebt(A) && cp) { title = `記${isRec(A) ? '應收' : '應付'} · ${cp.name}`; cls = 'loan'; dot = isRec(A) ? '收' : '付'; }
   }
   if (t.split_id) title += ' · 分攤';
   const sub = `借 ${J.dr}　貸 ${J.cr}`;
@@ -1426,6 +1456,14 @@ function txRow(t, { showDate = false, selectable = false, accountId = null, pers
   else if (accountId != null) { const dl = deltaFor(t, accountId); amount = Math.abs(dl); cur = acct(accountId)?.currency; sign = dl < 0 ? '−' : dl > 0 ? '+' : ''; }
   if (person) { const pd = personDelta(t)[0]; if (pd) { amount = Math.abs(pd[1]); cur = pd[0]; sign = pd[1] > 0 ? '+' : '−'; } }
   const amtCls = cls === 'tr' || (plainAmt && accountId == null && !person) ? '' : cls;
+  // 換匯：另一邊的幣別金額也列出來（流水顯示「→ 轉入」，帳戶明細顯示對方那一邊）
+  if (fxSide) {
+    const fmt = ([c, v]) => `${c === 'TWD' ? 'NT$' : CUR_SIGN[c] ?? c + ' '}${nf.format(Math.abs(v))}`;
+    const other = accountId === t.to_account_id ? fxSide.from : fxSide.to;
+    const [fc, fv] = fxSide.from, [tc, tv] = fxSide.to, rr = fv && tv ? tv / fv : 0;
+    const rateTxt = !rr ? '' : rr >= 1 ? `（1 ${fc}＝${fxFmt(rr)} ${tc}）` : `（1 ${tc}＝${fxFmt(1 / rr)} ${fc}）`;
+    plHtml = `<small class="num">${accountId === t.to_account_id ? '← ' : '→ '}${fmt(other)}${rateTxt}</small>` + plHtml;
+  }
   amtHtml = `<span class="num ${amtCls}">${+amount ? sign : ''}${CUR_SIGN[cur] ?? (cur ? cur + ' ' : '')}${nf.format(Math.abs(amount))}</span>${plHtml}${when ? `<small>${when}${postTag ? ' 消費' : ''}</small>` : ''}${postTag}`;
   const pj = nlName('proj', t.project_id);
   const memo = [nlName('payee', t.payee_id), pj && '#' + pj, t.memo].filter(Boolean).map(x => ` · ${esc(x)}`).join('');
@@ -2430,7 +2468,7 @@ async function openPerson(id) {
       const inR = t => { const d = new Date(t.occurred_at); return (!from || d >= from) && (!to || d < to); };
       const txs = allTx.filter(inR);
       // 收還款＝把錢付清（對方還我、我還對方）；其他都是新發生的代墊／借款
-      const isSettle = t => t.kind === 'transfer' && (isRec(acct(t.account_id)) || isPay(acct(t.to_account_id)));
+      const isSettle = t => t.kind === 'transfer' && !(isDebt(acct(t.account_id)) && isDebt(acct(t.to_account_id))) && (isRec(acct(t.account_id)) || isPay(acct(t.to_account_id)));
       const tw = t => personDelta(t).filter(([c]) => c === 'TWD').reduce((s, [, v]) => s + v, 0);
       const sum = list => list.reduce((s, t) => s + tw(t), 0), r2 = x => Math.round(x * 100) / 100;
       const open = r2(sum(allTx.filter(t => from && new Date(t.occurred_at) < from)));
@@ -2456,6 +2494,7 @@ async function openPerson(id) {
       }
       if (bal.length && (all || !to || to > new Date())) { const [cur, b] = bal.find(([c]) => c === 'TWD') || bal[0];
         if (all || Math.abs(b - close) >= 0.005) btns.push([`結算目前全部 ${money(Math.abs(b), cur)}（${b > 0 ? '對方付我' : '我付對方'}）`, () => settle(b, '結算'), btns.length ? 'ghost' : '']); }
+      for (const [cur, b] of bal) if (cur !== 'TWD') btns.push([`${money(Math.abs(b), cur)} 換算成台幣（${b > 0 ? '對方欠我' : '我欠對方'}）`, () => openFxSettle(id, cur, b), 'ghost']);
       ps.innerHTML = btns.map(([t, , cls], i) => `<button class="btn ${cls}" data-st="${i}">${t}</button>`).join('');
       $$('[data-st]', ps).forEach(b => b.onclick = btns[+b.dataset.st][1]);
       const list = l => `<div class="list">${l.map((t, i, a) => txRow(t, { prev: a[i - 1], showDate: true, person: true })).join('')}</div>`;
@@ -2468,6 +2507,113 @@ async function openPerson(id) {
     drawRange(); load();
   });
 }
+
+/* ---------- 匯率：從自己的換匯紀錄推算「每 1 外幣 = 多少台幣」 ---------- */
+// 只用一般帳戶之間、兩邊金額不同的換匯（排除投資買賣、應收應付、兩邊數字一樣的舊匯入資料）
+// 某天的匯率＝那天以前最後一次換匯往前 180 天內的加權平均；那天以前沒換過就用之後最早的
+// 沒有直接換成台幣的幣別會串起來算（例：越南盾 → 美金 → 台幣）；串不到才用手動匯率
+const fxNum = v => parseFloat(String(v ?? '').replace(/,/g, ''));
+const FX_WIN = 180 * 864e5;
+async function fxLoad(force) {
+  if (S.fx && !force && S.fx.lid === S.ledger.id && Date.now() - S.fx.at < 60000) return S.fx;
+  const ids = S.accts.filter(a => (a.currency || 'TWD') !== 'TWD').map(a => a.id), ex = [];
+  const rows = !ids.length ? [] : await fetchAll(() => sb.from('transactions').select('occurred_at,account_id,to_account_id,amount,to_amount,trade_side').eq('ledger_id', S.ledger.id)
+    .eq('kind', 'transfer').not('to_amount', 'is', null).or(`account_id.in.(${ids}),to_account_id.in.(${ids})`).order('id'));
+  for (const t of rows) {
+    const A = acct(t.account_id), B = acct(t.to_account_id); if (!A || !B || t.trade_side || isDebt(A) || isDebt(B)) continue;
+    const ca = A.currency || 'TWD', cb = B.currency || 'TWD', a = +t.amount, b = +t.to_amount;
+    if (ca === cb || !(a > 0) || !(b > 0) || a === b) continue;
+    ex.push({ d: new Date(t.occurred_at).getTime(), ca, cb, a, b });
+  }
+  ex.sort((x, y) => x.d - y.d);
+  const adj = new Map(); for (const x of ex) { (adj.get(x.ca) || adj.set(x.ca, new Set()).get(x.ca)).add(x.cb); (adj.get(x.cb) || adj.set(x.cb, new Set()).get(x.cb)).add(x.ca); }
+  return S.fx = { lid: S.ledger.id, at: Date.now(), ex, adj, cache: new Map() };
+}
+// 1 個 ca 換得多少 cb（時間 d 附近的實際換匯）
+function fxPair(ca, cb, d) {
+  const l = S.fx.ex.filter(x => (x.ca === ca && x.cb === cb) || (x.ca === cb && x.cb === ca)); if (!l.length) return null;
+  const before = l.filter(x => x.d <= d), anchor = before.length ? before[before.length - 1].d : l[0].d;
+  const use = before.length ? before.filter(x => x.d >= anchor - FX_WIN) : l.filter(x => x.d <= anchor + FX_WIN);
+  let sa = 0, sb2 = 0; for (const x of use) { if (x.ca === ca) { sa += x.a; sb2 += x.b; } else { sa += x.b; sb2 += x.a; } }
+  return sa ? sb2 / sa : null;
+}
+// 每 1 cur = 多少台幣；回傳 { r, src: 'fx'（換匯紀錄）| 'manual'（手動）, via } 或 null
+function fxInfo(cur, when = new Date()) {
+  cur = cur || 'TWD'; if (cur === 'TWD') return { r: 1, src: 'fx', via: [] };
+  if (!S.fx) return null;
+  const d = new Date(when).getTime(), key = cur + '|' + dayKey(new Date(d));
+  if (S.fx.cache.has(key)) return S.fx.cache.get(key);
+  let out = null;
+  // 最短路徑找到台幣
+  const prev = new Map([[cur, null]]), q = [cur];
+  while (q.length && !prev.has('TWD')) { const c = q.shift(); for (const n of S.fx.adj.get(c) || []) if (!prev.has(n)) { prev.set(n, c); q.push(n); } }
+  if (prev.has('TWD')) { const path = ['TWD']; while (path[0] !== cur) path.unshift(prev.get(path[0]));
+    let r = 1; for (let i = 0; i < path.length - 1; i++) { const x = fxPair(path[i], path[i + 1], d); if (x == null) { r = null; break; } r *= x; }
+    if (r) out = { r, src: 'fx', via: path.slice(1, -1) }; }
+  const m = +S.prefs?.fx?.[cur]; if (!out && m > 0) out = { r: m, src: 'manual', via: [] };
+  S.fx.cache.set(key, out); return out;
+}
+const fxRate = (cur, when) => fxInfo(cur, when)?.r ?? null;
+// 這筆的金額換成台幣（沒有匯率回傳 null）；v 預設是 t.amount，幣別看出款帳戶
+const fxT = (t, v = +t.amount) => { const c = acct(t.account_id)?.currency || 'TWD'; if (c === 'TWD') return v; const r = fxRate(c, t.occurred_at); return r == null ? null : Math.round(v * r); };
+const fxFmt = r => (r >= 1 ? +r.toFixed(r >= 100 ? 2 : 4) : +r.toPrecision(4)).toLocaleString('en-US', { maximumFractionDigits: 8 });
+// 匯率表：顯示每個外幣現在用的匯率，沒有換匯紀錄的可以手動填
+async function openFx(after) {
+  await fxLoad(true);
+  const curs = [...new Set(S.accts.map(a => a.currency || 'TWD'))].filter(c => c !== 'TWD').sort();
+  openSheet(`<div class="sheethead"><h2>匯率</h2><button class="iconbtn" data-close aria-label="關閉">✕</button></div>
+    <form class="form" id="fxf">
+      <p class="hint" style="margin:0">報表和專案的「全部」和外幣欠款結算，都用這裡的匯率。有換匯紀錄的幣別會自動用你實際換到的匯率（每筆紀錄依當時的匯率換算）；沒有的才用手動填的。</p>
+      ${curs.map(c => { const fi = (S.fx.cache.delete(c + '|' + dayKey(new Date())), fxInfo(c)), m = S.prefs?.fx?.[c] ?? '';
+        return `<div class="field"><label for="fx_${c}">1 ${c} ＝ ? 台幣</label>
+          ${fi?.src === 'fx' ? `<div class="hint" style="margin:0 0 4px">換匯紀錄推算：<b class="num">${fxFmt(fi.r)}</b>${fi.via.length ? `（經 ${fi.via.join('、')} 換算）` : ''}</div>` : `<div class="hint" style="margin:0 0 4px;color:var(--loan)">沒有換匯紀錄，請填手動匯率</div>`}
+          <input id="fx_${c}" data-fx="${c}" class="num" inputmode="decimal" placeholder="${fi?.src === 'fx' ? '有換匯紀錄時不會用到' : '例如 ' + ({ USD: '32', JPY: '0.21', VND: '0.00125', AUD: '21', CNY: '4.5', THB: '0.95' }[c] || '1')}" value="${esc(String(m))}"></div>`; }).join('') || '<p class="hint">沒有外幣帳戶。</p>'}
+      <p class="hint" id="fxerr" style="color:var(--inc)"></p>
+      <button class="btn" type="submit">儲存手動匯率</button></form>`, root => {
+    $('#fxf', root).onsubmit = async e => {
+      e.preventDefault(); const fx = {};
+      for (const i of $$('[data-fx]', root)) { const v = i.value.trim(); if (!v) continue; const n = fxNum(v); if (!(n > 0)) { $('#fxerr', root).textContent = `${i.dataset.fx} 的匯率要是正數。`; return; } fx[i.dataset.fx] = n; }
+      try { await savePrefs({ fx: Object.keys(fx).length ? fx : null }); } catch (er) { return fail(er); }
+      S.fx = null; closeSheet(); toast('已儲存匯率'); if (after) after();
+    };
+  });
+}
+// 外幣欠款換算成台幣：外幣應收／應付歸零，同額（依匯率）轉到台幣應收／應付，之後跟台幣一起結算
+async function openFxSettle(cpId, cur, bal) {
+  await fxLoad(true);
+  const c = S.cpMap.get(cpId), fi = fxInfo(cur), type = bal > 0 ? 'receivable' : 'payable', abs = Math.abs(bal);
+  const twd0 = fi ? Math.round(abs * fi.r) : '';
+  openSheet(`<div class="sheethead"><h2>${esc(cur)} 欠款換算台幣</h2><button class="iconbtn" data-close aria-label="關閉">✕</button></div>
+    <form class="form" id="fsf">
+      <div><small class="muted">${esc(c?.name || '')}・${bal > 0 ? '對方欠我' : '我欠對方'}</small><div class="num bigtotal ${bal > 0 ? 'inc' : 'exp'}">${money(abs, cur)}</div></div>
+      <div class="field"><label for="fs_twd">換算成台幣</label><input id="fs_twd" class="num" inputmode="decimal" value="${twd0}"></div>
+      <p class="hint" id="fs_rate" style="margin:0">${fi ? `匯率 1 ${cur} ＝ ${fxFmt(fi.r)} 台幣（${fi.src === 'fx' ? '你的換匯紀錄' + (fi.via.length ? '，經 ' + fi.via.join('、') : '') : '手動匯率'}）。可以直接改台幣金額。` : `還沒有 ${cur} 的匯率，請直接填台幣金額，或先<button type="button" class="linkbtn" id="fs_fx">設定匯率</button>。`}</p>
+      <div class="field"><label for="fs_d">日期</label><input id="fs_d" type="date" value="${ymd(new Date())}"></div>
+      <div class="field"><label for="fs_m">備註</label><input id="fs_m" value="${esc(`${cur} 換算台幣`)}"></div>
+      <p class="hint" style="margin:0">會記一筆轉帳：${bal > 0 ? `應收款項（${cur}）→ 應收款項（TWD）` : `應付款項（TWD）→ 應付款項（${cur}）`}。${cur} 欠款歸零，台幣${bal > 0 ? '應收' : '應付'}增加，之後用台幣一起結算。</p>
+      <p class="hint" id="fserr" style="color:var(--inc)"></p>
+      <button class="btn" type="submit">確定換算</button></form>`, root => {
+    const fx = $('#fs_fx', root); if (fx) fx.onclick = () => openFx(() => openFxSettle(cpId, cur, bal));
+    $('#fsf', root).onsubmit = async e => {
+      e.preventDefault(); const er = m => { $('#fserr', root).textContent = m; };
+      const twd = fxNum($('#fs_twd', root).value); if (!(twd > 0)) return er('請填台幣金額。');
+      const dv = $('#fs_d', root).value; if (!dv) return er('請選日期。');
+      const btn = $('button[type=submit]', root); btn.disabled = true;
+      try {
+        const fAcc = S.accts.find(a => a.account_type === type && a.currency === cur);
+        if (!fAcc) throw new Error(`找不到 ${cur} 的${bal > 0 ? '應收' : '應付'}款項帳戶`);
+        const tAcc = await debtFor(type, 'TWD'), now = new Date();
+        const when = new Date(+dv.slice(0, 4), +dv.slice(5, 7) - 1, +dv.slice(8), now.getHours(), now.getMinutes());
+        const row = bal > 0 ? { account_id: fAcc.id, to_account_id: tAcc, amount: r2c(abs), to_amount: twd }
+                            : { account_id: tAcc, to_account_id: fAcc.id, amount: twd, to_amount: r2c(abs) };
+        const r = await sb.from('transactions').insert({ ledger_id: S.ledger.id, kind: 'transfer', occurred_at: when.toISOString(), category_id: null, counterparty_id: cpId, memo: $('#fs_m', root).value.trim() || null, ...row });
+        if (r.error) throw r.error;
+      } catch (x) { btn.disabled = false; return fail(x); }
+      await reloadAll(); closeSheet(); toast(`已把 ${money(abs, cur)} 換算成台幣 ${money(twd)}`);
+    };
+  });
+}
+const r2c = x => Math.round(x * 100) / 100;
 
 /* ---------- 報表：損益表／投資收支 ---------- */
 function periodOf() {
@@ -2485,11 +2631,13 @@ function reportHeader(P) {
         : `<input type="month" id="pickp" aria-label="選擇月份" value="${P.m.getFullYear()}-${pad(P.m.getMonth() + 1)}">`}</label>
       <button id="next" aria-label="下一期">›</button></div>
     <div style="display:flex;gap:8px;margin-top:8px;align-items:stretch"><div class="seg" role="group" style="flex:1"><button data-p="month" aria-pressed="${!P.yearMode}">月</button><button data-p="year" aria-pressed="${P.yearMode}">年</button></div>
-      ${repCurs().length > 1 ? `<select id="rcsel" class="cursel ${repCur() !== 'TWD' ? 'fx' : ''}" aria-label="幣別">${repCurs().map(c => `<option value="${c}" ${repCur() === c ? 'selected' : ''}>${c}</option>`).join('')}</select>` : ''}</div></div>`;
+      ${repCurs().length > 1 ? `<select id="rcsel" class="cursel ${repCur() !== 'TWD' ? 'fx' : ''}" aria-label="幣別">${repCurs().map(c => `<option value="${c}" ${repCur() === c ? 'selected' : ''}>${curLabel(c)}</option>`).join('')}</select>` : ''}</div></div>`;
 }
 // 報表幣別：有外幣帳戶時可切換，只看該幣別帳戶的收支（原幣金額，不換匯）
-const repCurs = () => { const set = new Set(S.accts.map(a => a.currency || 'TWD')); return ['TWD', ...[...set].filter(c => c !== 'TWD').sort()].filter(c => set.has(c) || c === 'TWD'); };
+// 損益表多一個「全部」：所有幣別依匯率換算成台幣（投資收支仍分幣別）
+const repCurs = () => { const set = new Set(S.accts.map(a => a.currency || 'TWD')); const l = ['TWD', ...[...set].filter(c => c !== 'TWD').sort()]; return l.length > 1 && S.rv !== 'inv' ? ['ALL', ...l] : l; };
 const repCur = () => repCurs().includes(S.rcur) ? S.rcur : 'TWD';
+const curLabel = c => c === 'ALL' ? '全部' : c;
 function bindReportHeader(P) {
   const v = $('#view');
   $$('[data-rv]', v).forEach(b => b.onclick = () => { S.rv = b.dataset.rv; viewReport(); });
@@ -2552,16 +2700,18 @@ async function manageNamed(k) {
 // 分類佔比：依大分類加總，最多 6 塊（第 6 塊起併成「其他」），點圖例看子分類
 function catShare(txs, kind, cur = 'TWD') {
   const top = new Map();
-  for (const t of txs) { if (t.kind !== kind || (acct(t.account_id)?.currency || 'TWD') !== cur) continue;
+  for (const t of txs) { if (t.kind !== kind || (cur !== 'ALL' && (acct(t.account_id)?.currency || 'TWD') !== cur)) continue;
+    const v = cur === 'ALL' ? fxT(t) : +t.amount; if (v == null) continue;
     const c = S.catMap.get(t.category_id), p = c?.parent_id ? S.catMap.get(c.parent_id) : c, n = p?.name || '未分類';
-    const e = top.get(n) || { name: n, sum: 0, kids: new Map() }; e.sum += +t.amount;
-    if (c?.parent_id) e.kids.set(c.name, (e.kids.get(c.name) || 0) + +t.amount);
+    const e = top.get(n) || { name: n, sum: 0, kids: new Map() }; e.sum += v;
+    if (c?.parent_id) e.kids.set(c.name, (e.kids.get(c.name) || 0) + v);
     top.set(n, e); }
   let list = [...top.values()].filter(x => x.sum > 0).sort((a, b) => b.sum - a.sum);
   if (list.length > 6) { const rest = list.slice(5); list = [...list.slice(0, 5), { name: '其他', sum: rest.reduce((a, x) => a + x.sum, 0), kids: new Map(rest.map(x => [x.name, x.sum])) }]; }
   return list;
 }
 function pieHtml(list, label, cur = 'TWD') {
+  if (cur === 'ALL') cur = 'TWD';
   const tot = list.reduce((a, x) => a + x.sum, 0); if (!tot) return '<p class="hint">沒有可統計的金額。</p>';
   const R = 60, C = 2 * Math.PI * R, gap = list.length > 1 ? 2 : 0; let off = 0;
   const pct = v => (v / tot * 100).toFixed(v / tot < 0.1 ? 1 : 0) + '%';
@@ -2574,6 +2724,7 @@ function pieHtml(list, label, cur = 'TWD') {
       ${x.kids.size ? `<div class="kids" data-k="${i}" hidden>${[...x.kids].sort((a, b) => b[1] - a[1]).map(([n, v]) => `<div><span>${esc(n)}</span><span class="num">${(v / x.sum * 100).toFixed(0)}%・${money(v, cur)}</span></div>`).join('')}</div>` : ''}`).join('')}</div></div>`;
 }
 function bindPie(box, list, label, cur = 'TWD') {
+  if (cur === 'ALL') cur = 'TWD';
   const tot = list.reduce((a, x) => a + x.sum, 0), pc = $('.pc', box), pl = $('.pl', box);
   const hl = i => { $$('[data-i]', box).forEach(el => el.classList.toggle('on', i != null && +el.dataset.i === i));
     if (i == null) { pc.textContent = money(tot, cur); pl.textContent = label + '合計'; }
@@ -2588,19 +2739,51 @@ async function openNamed(k, id) {
   const head = `<div class="sheethead"><h2>${esc(x.name)}</h2><button class="iconbtn" data-close aria-label="關閉">✕</button></div>`;
   openSheet(head + '<div class="spinner">載入中…</div>', null, pg);
   const txs = await fetchAll(() => sb.from('transactions').select(TX_COLS).eq('ledger_id', S.ledger.id).eq(N.col, id).order('occurred_at', { ascending: false }).order('id', { ascending: false }));
-  const by = projSum(txs), curs = Object.keys(by).sort((a, b) => (a !== 'TWD') - (b !== 'TWD') || a.localeCompare(b));
-  const cur = curs.includes(S.nlCur) ? S.nlCur : curs[0] || 'TWD', tw = by[cur] || { e: 0, i: 0 };
-  const shareE = catShare(txs, 'expense', cur), shareI = catShare(txs, 'income', cur);
-  const curSel = curs.length > 1 ? `<select id="nlcur" class="cursel ${cur !== 'TWD' ? 'fx' : ''}" aria-label="幣別">${curs.map(c => `<option value="${c}" ${c === cur ? 'selected' : ''}>${c}</option>`).join('')}</select>` : '';
+  // 其他人的份額：我先付的分攤（轉到應收、有對象）＋對方先付的分攤（帳單總額 − 我的份額），分類沿用同一組分攤的支出
+  const oth = [];
+  for (const t of txs) {
+    if (!t.counterparty_id) continue;
+    const A = acct(t.account_id), B = acct(t.to_account_id);
+    if (t.split_id && t.kind === 'transfer' && isRec(B)) {
+      const sib = txs.find(u => u.split_id === t.split_id && u.kind === 'expense');
+      oth.push({ kind: 'expense', account_id: t.account_id, amount: +t.amount, category_id: sib?.category_id ?? null, occurred_at: t.occurred_at, cp: t.counterparty_id });
+    } else if (t.kind === 'expense' && isRec(A) && +t.amount < 0)   // 只記應收（沖掉我先前記的全額）：這部分是對方的花費
+      oth.push({ kind: 'expense', account_id: t.account_id, amount: -t.amount, category_id: t.category_id, occurred_at: t.occurred_at, cp: t.counterparty_id });
+    else if (t.split_id && t.kind === 'expense' && isPay(A) && t.split_total != null && +t.split_total > +t.amount)
+      oth.push({ kind: 'expense', account_id: t.account_id, amount: +t.split_total - +t.amount, category_id: t.category_id, occurred_at: t.occurred_at, cp: t.counterparty_id });
+  }
+  const by = projSum(txs);
+  for (const o of oth) { const c = acct(o.account_id)?.currency || 'TWD'; by[c] ??= { e: 0, i: 0 }; }
+  const curs = Object.keys(by).sort((a, b) => (a !== 'TWD') - (b !== 'TWD') || a.localeCompare(b));
+  // 有多種幣別時多一個「全部」：依換匯匯率換成台幣合計（預設就看全部）
+  const miss = new Set();
+  if (curs.length > 1) { await fxLoad(); by.ALL = { e: 0, i: 0 };
+    for (const t of txs) { if (t.kind !== 'expense' && t.kind !== 'income') continue; const v = fxT(t); if (v == null) { miss.add(acct(t.account_id)?.currency || 'TWD'); continue; } by.ALL[t.kind === 'expense' ? 'e' : 'i'] += v; }
+    curs.unshift('ALL'); }
+  const cur = curs.includes(S.nlCur) ? S.nlCur : curs[0] || 'TWD', tw = by[cur] || { e: 0, i: 0 }, mc = cur === 'ALL' ? 'TWD' : cur;
+  const shareE = catShare(txs, 'expense', cur), shareI = catShare(txs, 'income', cur), shareA = oth.length ? catShare([...txs, ...oth], 'expense', cur) : [];
+  // 各自花費：我＝這個專案我的支出；其他人＝他們的分攤份額
+  const ov = o => cur === 'ALL' ? fxT(o) : (acct(o.account_id)?.currency || 'TWD') === cur ? +o.amount : null;
+  const ppl = new Map(); for (const o of oth) { const v = ov(o); if (v == null) continue; ppl.set(o.cp, (ppl.get(o.cp) || 0) + v); }
+  const who = [['我', tw.e], ...[...ppl].sort((a, b) => b[1] - a[1]).map(([c, v]) => [S.cpMap.get(c)?.name || '其他人', v])].filter(([, v], i) => i === 0 || Math.abs(v) >= 0.005);
+  const whoTot = who.reduce((a, [, v]) => a + v, 0);
+  const whoHtml = !oth.length ? '' : `<div class="card" style="box-shadow:none;background:var(--bg)"><div class="sectionhead" style="margin-bottom:6px"><h2>全案花費</h2><span class="num" style="font-weight:700">${money(whoTot, mc)}</span></div>
+      ${who.map(([n, v], i) => `<div style="display:grid;grid-template-columns:5em 1fr auto;gap:8px;align-items:center;padding:4px 0"><span>${esc(n)}</span>
+        <span style="height:8px;border-radius:4px;background:var(--line);overflow:hidden"><span style="display:block;height:100%;width:${whoTot > 0 ? Math.max(0, v / whoTot * 100).toFixed(1) : 0}%;background:var(--s${i + 1})"></span></span>
+        <span class="num">${money(v, mc)} <small class="muted">${whoTot > 0 ? Math.round(v / whoTot * 100) : 0}%</small></span></div>`).join('')}
+      <p class="hint" style="margin:6px 0 0">其他人的花費＝分攤時記的對方份額（我先付記到應收的部分、對方先付的帳單扣掉我的份額）。沒有用分攤記的不會算進來。</p></div>`;
+  const curSel = curs.length > 1 ? `<select id="nlcur" class="cursel ${cur !== 'TWD' ? 'fx' : ''}" aria-label="幣別">${curs.map(c => `<option value="${c}" ${c === cur ? 'selected' : ''}>${curLabel(c)}</option>`).join('')}</select>` : '';
   const dates = txs.length ? `${fmtD(new Date(txs[txs.length - 1].occurred_at))}${txs.length > 1 ? ' – ' + fmtD(new Date(txs[0].occurred_at)) : ''}` : '';
   openSheet(head + `<div class="form">
     ${x.memo ? `<p class="hint" style="margin:0">${esc(x.memo)}</p>` : ''}
     <div class="card" style="box-shadow:none;background:var(--bg)">
-      ${curSel ? `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><small class="muted">幣別（只算該幣別帳戶的收支，不換匯）</small>${curSel}</div>` : ''}
-      <div class="summary"><div><small>支出</small><span class="num exp">${money(tw.e, cur)}</span></div><div><small>收入</small><span class="num inc">${money(tw.i, cur)}</span></div><div><small>筆數</small><span class="num">${txs.length}</span></div></div>
-      ${dates ? `<div class="extra">${esc(dates)}</div>` : ''}</div>
-    ${shareE.length || shareI.length ? `<div><div class="sectionhead" style="margin-bottom:8px"><h2>分類佔比</h2><span class="hint">${cur} 帳戶</span></div>
-      ${shareE.length && shareI.length ? `<div class="seg" role="group" style="margin-bottom:10px"><button type="button" data-sk="expense" aria-pressed="true">支出</button><button type="button" data-sk="income" aria-pressed="false">收入</button></div>` : ''}
+      ${curSel ? `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><small class="muted">${cur === 'ALL' ? '全部幣別，外幣依換匯匯率換成台幣（約）' : '幣別（只算該幣別帳戶的收支，不換匯）'}</small>${curSel}</div>` : ''}
+      <div class="summary"><div><small>支出</small><span class="num exp">${money(tw.e, mc)}</span></div><div><small>收入</small><span class="num inc">${money(tw.i, mc)}</span></div><div><small>筆數</small><span class="num">${txs.length}</span></div></div>
+      ${dates ? `<div class="extra">${esc(dates)}</div>` : ''}
+      ${cur === 'ALL' ? `<div class="extra">${curs.filter(c => c !== 'ALL').map(c => `${c} 支出 ${money(by[c].e, c)}`).join('・')}　<button type="button" class="linkbtn" id="nlfx">匯率 ›</button>${miss.size ? `<br><span style="color:var(--loan)">${[...miss].join('、')} 沒有匯率，沒算進合計</span>` : ''}</div>` : ''}</div>
+    ${whoHtml}
+    ${shareE.length || shareI.length || shareA.length ? `<div><div class="sectionhead" style="margin-bottom:8px"><h2>分類佔比</h2><span class="hint">${cur === 'ALL' ? '全部幣別・約台幣' : cur + ' 帳戶'}</span></div>
+      ${[shareA.length, shareE.length, shareI.length].filter(Boolean).length > 1 ? `<div class="seg" role="group" style="margin-bottom:10px">${shareA.length ? '<button type="button" data-sk="all">全案支出</button>' : ''}${shareE.length ? `<button type="button" data-sk="expense">${shareA.length ? '我的支出' : '支出'}</button>` : ''}${shareI.length ? '<button type="button" data-sk="income">收入</button>' : ''}</div>` : ''}
       <div id="piebox"></div></div>` : ''}
     <div><div class="sectionhead" style="margin-bottom:6px"><h2>紀錄</h2>${txs.length ? '<button type="button" class="linkbtn" id="nlflow">在流水中篩選 ›</button>' : ''}</div>
     ${txs.length ? `<div class="list" style="box-shadow:none;border:1px solid var(--line)">${txs.map((t, i, a) => txRow(t, { prev: a[i - 1], showDate: true })).join('')}</div>` : '<p class="hint">還沒有紀錄。</p>'}</div>
@@ -2609,9 +2792,10 @@ async function openNamed(k, id) {
     bindRows(root, txs);
     const pb = $('#piebox', root);
     const cs = $('#nlcur', root); if (cs) cs.onchange = () => { S.nlCur = cs.value; openNamed(k, id); };
-    const drawPie = kind => { const list = kind === 'income' ? shareI : shareE, lb = kind === 'income' ? '收入' : '支出'; pb.innerHTML = pieHtml(list, lb, cur); bindPie(pb, list, lb, cur);
+    const nf2 = $('#nlfx', root); if (nf2) nf2.onclick = () => openFx(() => openNamed(k, id));
+    const drawPie = kind => { const list = kind === 'income' ? shareI : kind === 'all' ? shareA : shareE, lb = kind === 'income' ? '收入' : kind === 'all' ? '全案支出' : shareA.length ? '我的支出' : '支出'; pb.innerHTML = pieHtml(list, lb, cur); bindPie(pb, list, lb, cur);
       $$('[data-sk]', root).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.sk === kind))); };
-    if (pb) { drawPie(shareE.length ? 'expense' : 'income'); $$('[data-sk]', root).forEach(b => b.onclick = () => drawPie(b.dataset.sk)); }
+    if (pb) { drawPie(shareA.length ? 'all' : shareE.length ? 'expense' : 'income'); $$('[data-sk]', root).forEach(b => b.onclick = () => drawPie(b.dataset.sk)); }
     const fl = $('#nlflow', root); if (fl) fl.onclick = () => { S.ft = [{ t: k, id }]; LS.set('flowTags', S.ft); S.q = ''; S.fm = 'range'; S.fr = { pre: 'all' }; go('flow'); };
     $('#nledit', root).onclick = () => editNamed(k, id);
     $('#nldel', root).onclick = async () => {
@@ -2646,10 +2830,10 @@ function editNamed(k, id) {
 // 投資類收支：分類勾了「計入投資收支」，或是連到投資帳戶的配息（損益表和投資收支共用這個判斷）
 const isInvTx = t => !!S.catMap.get(t.category_id)?.is_investment || (t.kind === 'income' && isInv(acct(t.to_account_id)));
 async function viewPL() {
-  const v = $('#view'), L = S.ledger.id, cur = repCur(), P = periodOf(), { pStart, pEnd, tStart, tEnd, yearMode } = P;
+  const v = $('#view'), L = S.ledger.id, cur = repCur(), P = periodOf(), { pStart, pEnd, tStart, tEnd, yearMode } = P, ALL = cur === 'ALL', mc = ALL ? 'TWD' : cur;
   v.innerHTML = `${reportHeader(P)}
     <div class="card" id="stmt"><div class="spinner">計算中…</div></div>
-    <div class="sectionhead"><h2>${yearMode ? '各月生活收支' : '近 12 個月生活收支'}</h2><span class="hint">${cur} 帳戶・不含投資</span></div>
+    <div class="sectionhead"><h2>${yearMode ? '各月生活收支' : '近 12 個月生活收支'}</h2><span class="hint">${ALL ? '全部幣別約台幣' : cur + ' 帳戶'}・不含投資</span></div>
     <div class="card" id="trend"><div class="spinner">計算中…</div></div>`;
   bindReportHeader(P);
   const [rows, sells] = await Promise.all([
@@ -2658,46 +2842,51 @@ async function viewPL() {
     fetchAll(() => sb.from('transactions').select('occurred_at,account_id,amount,to_amount').eq('ledger_id', L)
       .eq('trade_side', 'sell').gte('occurred_at', tStart.toISOString()).lt('occurred_at', tEnd.toISOString()).order('id')),
   ]);
-  const tw = id => (acct(id)?.currency || 'TWD') === cur;
+  if (ALL) await fxLoad();
+  // 全部幣別：每筆依當時的匯率換成台幣；沒有匯率的幣別先略過並提示
+  const miss = new Set(), X = (t, val = +t.amount) => { if (!ALL) return val; const r = fxT(t, val); if (r == null) { miss.add(acct(t.account_id)?.currency || 'TWD'); return 0; } return r; };
+  const tw = id => ALL || (acct(id)?.currency || 'TWD') === cur;
   const inP = t => { const d = new Date(t.occurred_at); return d >= pStart && d < pEnd; };
   const pAll = rows.filter(t => tw(t.account_id) && inP(t));
   const pRows = pAll.filter(t => !isInvTx(t)), pInv = pAll.filter(isInvTx);
-  const realized = sells.filter(t => tw(t.account_id) && inP(t)).reduce((s, t) => s + ((t.to_amount ?? t.amount) - t.amount), 0);
+  const realized = sells.filter(t => tw(t.account_id) && inP(t)).reduce((s, t) => s + X(t, (t.to_amount ?? t.amount) - t.amount), 0);
   // 依第一層分類加總，保留子分類明細
   const tree = kind => {
     const top = new Map();
     for (const t of pRows.filter(t => t.kind === kind)) {
       const c = S.catMap.get(t.category_id), p = c?.parent_id ? S.catMap.get(c.parent_id) : c;
       const pk = p?.name || '未分類', ck = c && c.parent_id ? c.name : null;
-      const e = top.get(pk) || { sum: 0, kids: new Map() }; e.sum += +t.amount;
-      if (ck) e.kids.set(ck, (e.kids.get(ck) || 0) + +t.amount);
+      const e = top.get(pk) || { sum: 0, kids: new Map() }, x = X(t); e.sum += x;
+      if (ck) e.kids.set(ck, (e.kids.get(ck) || 0) + x);
       top.set(pk, e);
     }
     return [...top].sort((a, b) => b[1].sum - a[1].sum);
   };
   const inc = tree('income'), exp = tree('expense');
   const incTot = inc.reduce((s, x) => s + x[1].sum, 0), expTot = exp.reduce((s, x) => s + x[1].sum, 0);
-  const invNet = pInv.reduce((s, t) => s + (t.kind === 'income' ? +t.amount : -t.amount), 0) + realized;
+  const invNet = pInv.reduce((s, t) => s + X(t, t.kind === 'income' ? +t.amount : -t.amount), 0) + realized;
   const life = incTot - expTot, net = life + invNet;
-  const block = (list, cls) => list.map(([name, e]) => `<div class="st-r"><span>${esc(name)}</span><span class="num ${cls}">${money(e.sum, cur)}</span></div>
-    ${[...e.kids].sort((a, b) => b[1] - a[1]).map(([k, x]) => `<div class="st-r st-sub"><span>${esc(k)}</span><span class="num">${money(x, cur)}</span></div>`).join('')}`).join('');
+  const block = (list, cls) => list.map(([name, e]) => `<div class="st-r"><span>${esc(name)}</span><span class="num ${cls}">${money(e.sum, mc)}</span></div>
+    ${[...e.kids].sort((a, b) => b[1] - a[1]).map(([k, x]) => `<div class="st-r st-sub"><span>${esc(k)}</span><span class="num">${money(x, mc)}</span></div>`).join('')}`).join('');
   $('#stmt').innerHTML = `<div class="stmt">
     <div class="st-h">生活收入</div>${block(inc, '') || '<div class="st-r st-sub"><span>（無）</span><span></span></div>'}
-    <div class="st-t"><span>生活收入合計</span><span class="num inc">${money(incTot, cur)}</span></div>
+    <div class="st-t"><span>生活收入合計</span><span class="num inc">${money(incTot, mc)}</span></div>
     <div class="st-h">生活支出</div>${block(exp, '') || '<div class="st-r st-sub"><span>（無）</span><span></span></div>'}
-    <div class="st-t"><span>生活支出合計</span><span class="num exp">${money(expTot, cur)}</span></div>
-    <div class="st-t" style="border-top:1px solid var(--line);margin-top:6px;padding-top:10px"><span>生活結餘</span><span class="num ${life >= 0 ? 'inc' : 'exp'}">${money(life, cur, true)}</span></div>
-    <button type="button" class="st-r" id="toinv" style="width:100%;background:none;border:0;padding:6px 0;font:inherit;color:inherit;cursor:pointer;text-align:left"><span>投資淨收益 <span class="muted">›</span></span><span class="num ${invNet >= 0 ? 'inc' : 'exp'}">${money(invNet, cur, true)}</span></button>
-    <div class="st-net"><span>本期淨利</span><span class="num ${net >= 0 ? 'inc' : 'exp'}">${money(net, cur, true)}</span></div>
+    <div class="st-t"><span>生活支出合計</span><span class="num exp">${money(expTot, mc)}</span></div>
+    <div class="st-t" style="border-top:1px solid var(--line);margin-top:6px;padding-top:10px"><span>生活結餘</span><span class="num ${life >= 0 ? 'inc' : 'exp'}">${money(life, mc, true)}</span></div>
+    <button type="button" class="st-r" id="toinv" style="width:100%;background:none;border:0;padding:6px 0;font:inherit;color:inherit;cursor:pointer;text-align:left"><span>投資淨收益 <span class="muted">›</span></span><span class="num ${invNet >= 0 ? 'inc' : 'exp'}">${money(invNet, mc, true)}</span></button>
+    <div class="st-net"><span>本期淨利</span><span class="num ${net >= 0 ? 'inc' : 'exp'}">${money(net, mc, true)}</span></div>
   </div>
+  ${ALL ? `<p class="hint" style="margin:10px 0 0">全部幣別：外幣每筆依你當時換匯的實際匯率換算成台幣，是約略金額。<button type="button" class="linkbtn" id="fxset">匯率 ›</button>${miss.size ? `<br><span style="color:var(--loan)">${[...miss].join('、')} 沒有匯率，這些紀錄沒算進來，請按「匯率」補填。</span>` : ''}</p>` : ''}
   <p class="hint" style="margin:10px 0 0">投資類（勾了「計入投資收支」的分類、連到個股的配息、買賣損益）只算在「投資淨收益」，明細在投資收支頁，兩邊數字相同。</p>`;
   $('#toinv').onclick = () => { S.rv = 'inv'; viewReport(); };
+  const fs = $('#fxset'); if (fs) fs.onclick = () => openFx(() => viewReport());
   const months = P.months;
   // 收支趨勢
   const agg = months.map(mm => { const n = addMonths(mm, 1), r = { e: 0, i: 0 }, w = t => { const d = new Date(t.occurred_at); return d >= mm && d < n; };
-    for (const t of rows) if (tw(t.account_id) && w(t) && !isInvTx(t)) r[t.kind === 'expense' ? 'e' : 'i'] += +t.amount;
+    for (const t of rows) if (tw(t.account_id) && w(t) && !isInvTx(t)) r[t.kind === 'expense' ? 'e' : 'i'] += X(t);
     return r; });
-  const svg = barChart(months, cur, [{ vals: agg.map(a => a.e), color: 'var(--exp)', name: '支出' }, { vals: agg.map(a => a.i), color: 'var(--inc)', name: '收入' }]);
+  const svg = barChart(months, mc, [{ vals: agg.map(a => a.e), color: 'var(--exp)', name: '支出' }, { vals: agg.map(a => a.i), color: 'var(--inc)', name: '收入' }]);
   $('#trend').innerHTML = `<div style="overflow-x:auto">${svg}</div><div class="extra"><span class="exp">■</span> 生活支出　<span class="inc">■</span> 生活收入</div>`;
 }
 
@@ -3035,6 +3224,13 @@ function editCat(id, { kind, parent } = {}) {
 }
 function cpOptions(selected) { return `<option value="">（選擇對象）</option>${S.cps.filter(c => !c.hidden || c.id === selected).map(c => `<option value="${c.id}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__new">＋ 新增對象…</option>`; }
 function defaultDebt(type, cur) { const l = S.accts.filter(a => a.account_type === type); return (l.find(a => a.currency === cur) || l[0])?.id; }
+// 分攤用：一定要同幣別的應收／應付帳戶；沒有就自動建一個「應收款項（VND）」
+async function debtFor(type, cur) {
+  const l = S.accts.filter(a => a.account_type === type);
+  const hit = l.find(a => a.currency === cur && !a.hidden) || l.find(a => a.currency === cur); if (hit) return hit.id;
+  const r = await sb.from('accounts').insert({ ledger_id: S.ledger.id, name: `${type === 'receivable' ? '應收款項' : '應付款項'}（${cur}）`, account_type: type, nature: natureOf(type), currency: cur, sort_order: nextSort(groupAccts(groupTypes(type))) }).select().single();
+  if (r.error) throw r.error; S.accts.push(r.data); S.acctMap.set(r.data.id, r.data); toast(`已建立「${r.data.name}」帳戶`); return r.data.id;
+}
 
 function journalOptions(selected) {
   let html = acctOptions(() => true, null).replace(/value="(\d+)"/g, 'value="a:$1"');
@@ -3086,6 +3282,8 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
     else if (lt) { const L = LOAN[lt]; Object.assign(st, { mode: 'loan', lt, my: L.dir === 'out' ? A.id : B.id, debt: L.dir === 'out' ? B.id : A.id,
       amount: L.dir === 'out' ? tx.amount : (tx.to_amount ?? tx.amount), to_amount: L.dir === 'out' ? (tx.to_amount ?? '') : tx.amount }); }
     else if (tx.kind === 'transfer') Object.assign(st, { mode: 'transfer', from: A.id, to: B.id, amount: tx.amount, to_amount: tx.to_amount ?? '' });
+    else if (!tx.split_id && tx.counterparty_id && isDebt(A) && ((tx.kind === 'expense' && (isRec(A) ? tx.amount < 0 : tx.amount > 0)) || tx.kind === 'balance_adjustment'))
+      Object.assign(st, { mode: 'loan', lt: isRec(A) ? 'lend' : 'borrow', noAcct: true, debt: A.id, noCat: tx.kind === 'expense' ? tx.category_id : '', amount: Math.abs(tx.amount) });
     else if ((tx.kind === 'expense' || tx.kind === 'income') && tx.amount < 0) {
       const a = 'a:' + A.id, c = 'c:' + tx.category_id;
       Object.assign(st, { mode: 'journal', amount: -tx.amount, dr: tx.kind === 'expense' ? a : c, cr: tx.kind === 'expense' ? c : a });
@@ -3236,16 +3434,23 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
           <p style="margin:6px 0 0">交易稅：股票 0.3%，名稱以 00 開頭的 ETF 0.1%。</p></details>` : ''}`;
     } else if (st.mode === 'loan') {
       const L = LOAN[st.lt];
-      if (!st.debt || acct(+st.debt)?.account_type !== L.debt) st.debt = defaultDebt(L.debt, acct(+st.my)?.currency);
-      const M = acct(+st.my), D = acct(+st.debt);
+      if (!st.debt || acct(+st.debt)?.account_type !== L.debt) st.debt = defaultDebt(L.debt, st.noAcct ? 'TWD' : acct(+st.my)?.currency);
+      const M = acct(+st.my), D = acct(+st.debt), canNo = st.lt === 'lend' || st.lt === 'borrow', noA = canNo && st.noAcct, rec = L.debt === 'receivable';
       body = `<div class="seg" role="group">${Object.entries(LOAN).map(([k, x]) => `<button type="button" data-lt="${k}" aria-pressed="${st.lt === k}">${x.label}</button>`).join('')}</div>
-        <p class="hint" style="margin:0">${L.note}${L.dir === 'out' ? '，錢從我的帳戶出去' : '，錢進到我的帳戶'}。</p>
+        ${canNo ? `<label class="toggle"><input type="checkbox" id="fnoacct" ${noA ? 'checked' : ''}> 只記${rec ? '應收' : '應付'}，不經過帳戶（例如分帳 App 結算）</label>` : ''}
+        ${noA ? `<p class="hint" style="margin:0">${rec ? '對方欠我錢，但這次沒有錢從我的帳戶出去。' : '我欠對方錢，但這次沒有錢進到我的帳戶。'}</p>
         <div class="field"><label for="fcp">對象</label><select id="fcp" required>${cpOptions(st.cp)}</select></div>
+        <div class="field" id="fcpnw" hidden><label for="fcpn">新對象名字</label><input id="fcpn" placeholder="例如：Lina"></div>
+        <div class="field"><label for="fdebt">${rec ? '應收' : '應付'}帳戶</label><select id="fdebt">${acctOptions(a => a.account_type === L.debt, +st.debt)}</select></div>
+        <div class="field"><label for="fnocat">對應的支出分類</label><select id="fnocat"><option value="">不影響收支（只記欠款）</option>${catOptions('expense', st.noCat ? +st.noCat : '__none')}</select></div>
+        <p class="hint" style="margin:0">${rec ? '選了分類＝從這個分類的支出扣掉這筆（你先前刷卡記了全額，對方的份由這筆沖掉）。' : '選了分類＝這筆算成我在這個分類的支出（別人先幫我付的部分）。'}可以在「收付人・專案」標上專案。</p>`
+        : `<p class="hint" style="margin:0">${L.note}${L.dir === 'out' ? '，錢從我的帳戶出去' : '，錢進到我的帳戶'}。</p>`}
+        ${noA ? '' : `<div class="field"><label for="fcp">對象</label><select id="fcp" required>${cpOptions(st.cp)}</select></div>
         <div class="field" id="fcpnw" hidden><label for="fcpn">新對象名字</label><input id="fcpn" placeholder="例如：Lina"></div>
         <div class="field"><label for="fmy">${L.dir === 'out' ? '付款帳戶' : '收款帳戶'} ${defBtn('loan', st.my)}</label><select id="fmy">${acctOptions(a => !isDebt(a), +st.my)}</select></div>
         <details ${D && M && D.currency !== M.currency ? 'open' : ''}><summary class="hint" style="cursor:pointer">記到哪個${L.debt === 'receivable' ? '應收' : '應付'}帳戶：${esc(D?.name || '（無）')}</summary>
           <div class="field" style="margin-top:8px"><select id="fdebt" aria-label="債權債務帳戶">${acctOptions(a => a.account_type === L.debt, +st.debt)}</select></div></details>
-        ${D && M && D.currency !== M.currency ? `<div class="field"><label for="fto_amt">換算後金額（${D.currency}）</label><input id="fto_amt" class="num" inputmode="decimal" value="${esc(st.to_amount)}"></div>` : ''}`;
+        ${D && M && D.currency !== M.currency ? `<div class="field"><label for="fto_amt">換算後金額（${D.currency}）</label><input id="fto_amt" class="num" inputmode="decimal" value="${esc(st.to_amount)}"></div>` : ''}`}`;
     } else {
       body = `<div class="field"><label for="facc">帳戶</label><select id="facc" disabled>${acctOptions(() => true, +st.acc)}</select></div><p class="hint">這是${tx.trade_side ? '補登股數' : tx.kind === 'opening_balance' ? '期初餘額' : '餘額調整'}紀錄，只能改${tx.trade_side ? '時間、備註，或刪除後重新補登' : '金額、時間、備註'}。</p>`;
     }
@@ -3307,7 +3512,7 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
       if (g('fcatn')) { st.newCat = g('fcatn').value; st.newCatP = +g('fcatp').value || null; }
       if (g('flink')) st.invLink = +g('flink').value || null;
       if (g('ffrom')) st.from = +g('ffrom').value; if (g('fto')) st.to = +g('fto').value || null;
-      if (g('fmy')) st.my = +g('fmy').value; if (g('fdebt')) st.debt = +g('fdebt').value;
+      if (g('fmy')) st.my = +g('fmy').value; if (g('fdebt')) st.debt = +g('fdebt').value; if (g('fnocat')) st.noCat = g('fnocat').value;
       if (g('fto_amt')) st.to_amount = g('fto_amt').value;
       if (g('fcp') && g('fcp').value && g('fcp').value !== '__new') st.cp = +g('fcp').value;
       if (g('fdr')) st.dr = g('fdr').value; if (g('fcr')) st.cr = g('fcr').value;
@@ -3352,6 +3557,8 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
       st.mode = to; render();
     });
     $$('[data-lt]', root).forEach(b => b.onclick = () => { grab(); st.lt = b.dataset.lt; render(); });
+    const na = g('fnoacct'); if (na) na.onchange = () => { grab(); st.noAcct = na.checked; render(); };
+    const fd = g('fdebt'); if (fd && st.noAcct) fd.onchange = () => { grab(); render(); };
     $$('[data-def]', root).forEach(b => b.onclick = async e => { e.preventDefault(); try { await savePrefs({ [b.dataset.def]: +b.dataset.cur }); b.outerHTML = '<span class="defmark">預設</span>'; toast('已設為預設帳戶', 1200); } catch (er) { fail(er); } });
     const tb = g('toBuy');
     if (tb) tb.onclick = () => { grab(); Object.assign(st, { mode: 'invest', side: 'buy', inv: +st.to, cash: +st.from, total: String(num(st.amount) || ''), totalTouched: true, fee: '', feeTouched: true, price: '', qty: '', fromTotal: true, hold: null }); render(); setTimeout(() => g('fqty')?.focus(), 50); };
@@ -3451,7 +3658,7 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
           const cname = catLabel(+st.cat), rows = [];
           if (st.splitPayer === 'me') {
             const A = acct(+st.acc); if (!A || isDebt(A)) return err('請選你付款的帳戶。');
-            const recv = defaultDebt('receivable', A.currency); if (!recv) return err('帳本裡還沒有應收款項帳戶，請先到帳戶頁新增。');
+            const recv = await debtFor('receivable', A.currency);
             if (mine > 0) rows.push({ ...base, kind: 'expense', account_id: A.id, to_account_id: null, to_amount: null, amount: mine, category_id: +st.cat, counterparty_id: null, memo: row.memo, split_total: total });
             if (other > 0) rows.push({ ...base, kind: 'transfer', account_id: A.id, to_account_id: recv, amount: other, to_amount: other, category_id: null, counterparty_id: cp, memo: ((st.memo2Touched ? st.memo2 : st.memo) || '').trim() || `${cname} 分攤`, split_total: mine > 0 ? null : total });
           } else {
@@ -3511,12 +3718,19 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
           if (!cpSel.value) return err('請選擇借貸對象。');
           if (!st.debt) return err(`帳本裡還沒有${L.debt === 'receivable' ? '應收' : '應付'}款項帳戶。`);
           const cp = await resolvePerson(cpSel.value, g('fcpn')?.value);
+          if (st.noAcct && (st.lt === 'lend' || st.lt === 'borrow')) {
+            // 只記欠款：應收＝負的支出（沖掉我先前記的全額）或餘額調整；應付＝支出記在應付帳戶（別人先幫我付）或餘額調整
+            const D = acct(+st.debt), rec = st.lt === 'lend', cat = st.noCat ? +st.noCat : null;
+            Object.assign(row, { counterparty_id: cp, to_account_id: null, to_amount: null, account_id: D.id },
+              cat ? { kind: 'expense', category_id: cat, amount: rec ? -amt : amt } : { kind: 'balance_adjustment', category_id: null, amount: rec ? amt : -amt });
+          } else {
           const M = acct(+st.my), D = acct(+st.debt), diff = M.currency !== D.currency;
           if (diff && !(toAmt > 0)) return err('兩個帳戶幣別不同，請填換算後金額。');
           const debtAmt = diff ? toAmt : amt;
           Object.assign(row, { kind: 'transfer', category_id: null, counterparty_id: cp },
             L.dir === 'out' ? { account_id: M.id, to_account_id: D.id, amount: amt, to_amount: debtAmt }
                             : { account_id: D.id, to_account_id: M.id, amount: debtAmt, to_amount: amt });
+          }
         } else if (showAmt) {
           Object.assign(row, { amount: amt });
         }
