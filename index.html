@@ -5,6 +5,34 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#FBF5EE" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0E1A24" media="(prefers-color-scheme: dark)">
+<script>
+// 外觀偏好：裝置本機儲存，首次繪製前套用。
+(function () {
+  const key = 'shrimp.appearance';
+  const media = matchMedia('(prefers-color-scheme: dark)');
+  let mode = 'system';
+  try { mode = localStorage.getItem(key) || 'system'; } catch (_) {}
+  if (!['system','light','dark'].includes(mode)) mode = 'system';
+  function apply() {
+    const root = document.documentElement;
+    if (mode === 'system') root.removeAttribute('data-theme');
+    else root.setAttribute('data-theme', mode);
+    const dark = mode === 'dark' || (mode === 'system' && media.matches);
+    document.querySelectorAll('meta[name="theme-color"]').forEach(m => {
+      m.content = mode === 'system' ? (m.media.includes('dark') ? '#0E1A24' : '#FBF5EE') : (dark ? '#0E1A24' : '#FBF5EE');
+    });
+  }
+  window.shrimpAppearance = { get: () => mode, set: value => {
+    if (!['system','light','dark'].includes(value)) return;
+    mode = value;
+    try { localStorage.setItem(key, mode); } catch (_) {}
+    apply();
+  }};
+  apply();
+  if (media.addEventListener) media.addEventListener('change', apply);
+  else if (media.addListener) media.addListener(apply);
+})();
+</script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="蝦蝦記帳">
 <meta name="application-name" content="蝦蝦記帳">
@@ -16,6 +44,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=DM+Mono:wght@500&display=swap">
 <style>
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.row .s.project-memo { white-space: normal; overflow-wrap: anywhere; }
 /* Layout: 手機優先的單頁 App — 上方標題列、中間內容、下方分頁列＋記一筆按鈕、從下方滑出的表單 */
 :root{
   /* 主題「海邊的蝦蝦」：沙灘米 #FBF5EE／蝦紅橘 #C8503A／海水藍 #3C7AA3／金幣黃 #F4C04E */
@@ -1048,6 +1078,11 @@ function openMe() {
     <div class="sheethead"><h2>設定</h2><button class="iconbtn" data-close aria-label="關閉">✕</button></div>
     <div class="setlist">
       ${setGroup('帳本', [['mLedger', 'book', S.ledger.name, S.ledgers.length > 1 ? `共 ${S.ledgers.length} 本，可以切換、新增或分享` : '切換、新增或分享帳本']])}
+      <div class="setgrp"><h3>外觀</h3><div class="setcard" style="padding:12px">
+        <div class="sett" style="margin-bottom:8px">顯示模式</div>
+        <div class="seg" role="group" aria-label="顯示模式">${[['system','跟隨系統'],['light','淺色'],['dark','深色']].map(([k,n]) => `<button type="button" data-appearance="${k}" aria-pressed="${window.shrimpAppearance.get() === k}">${n}</button>`).join('')}</div>
+        <p class="hint" style="margin:8px 0 0">此裝置會記住你的外觀設定。</p>
+      </div></div>
       ${setGroup('基本資料', [
         ['mAccts', 'wallet', '帳戶', '現金、銀行、信用卡、投資等，調整順序或隱藏'],
         ['mCats', 'tag', '分類', '支出與收入的分類，新增、改名或排序'],
@@ -1062,6 +1097,10 @@ function openMe() {
         ['reload', 'refresh', '重新整理資料', '在別的裝置記了帳，這裡沒看到時使用']])}
       <div class="setfoot"><span class="hint">登入身分：${esc(S.user.email)}</span><button class="btn small danger" id="logout">${DEMO ? '離開預覽' : '登出'}</button></div>
     </div>`, root => {
+    root.querySelectorAll('[data-appearance]').forEach(btn => btn.onclick = () => {
+      window.shrimpAppearance.set(btn.dataset.appearance);
+      root.querySelectorAll('[data-appearance]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.appearance === window.shrimpAppearance.get())));
+    });
     $('#mAccts', root).onclick = () => manageAccounts();
     $('#mCats', root).onclick = () => manageCats();
     $('#mPrefs', root).onclick = () => openPrefs();
@@ -1429,7 +1468,7 @@ async function openZeroSplitManager() {
   const list = rows.filter(isExternalOnlySplit);
   openSheet(head + `<div class="form"><p class="hint">其他人付款、自己不負擔的帳單。不計入個人流水及收支；點選可編輯或刪除整組分攤。</p>${list.length ? `<div class="list">${list.map(t=>`<button type="button" class="row" data-zero-edit="${t.id}" style="width:100%;text-align:left"><span class="main"><span class="t">${esc(catLabel(t.category_id)||'未分類')}・${esc(S.cpMap.get(t.split_details?.payer_id ?? t.counterparty_id)?.name||'對方')}付款</span><span class="s">${fmtD(new Date(t.occurred_at))} ${esc(t.memo||'')}</span></span><span class="num">${money(+t.split_total||0,acct(t.account_id)?.currency||'TWD')}</span><span class="go">›</span></button>`).join('')}</div>` : '<p class="hint">沒有這類分攤帳單。</p>'}</div>`, root=>{ $$('[data-zero-edit]',root).forEach(b=>b.onclick=()=>{const t=list.find(x=>String(x.id)===b.dataset.zeroEdit);if(t)openForm({tx:t});}); });
 }
-function txRow(t, { showDate = false, selectable = false, accountId = null, person = false, prev = null, projectShare = false } = {}) {
+function txRow(t, { showDate = false, selectable = false, accountId = null, person = false, prev = null, projectShare = false, projectView = false, burden = null } = {}) {
   if (isZeroSplit(t)) return '';
   const A = acct(t.account_id), B = acct(t.to_account_id), lt = loanType(t);
   const cp = t.counterparty_id ? S.cpMap.get(t.counterparty_id) : null;
@@ -1495,10 +1534,12 @@ function txRow(t, { showDate = false, selectable = false, accountId = null, pers
   amtHtml = `<span class="num ${amtCls}">${+amount ? sign : ''}${CUR_SIGN[cur] ?? (cur ? cur + ' ' : '')}${nf.format(Math.abs(amount))}</span>${plHtml}${when ? `<small>${when}${postTag ? ' 消費' : ''}</small>` : ''}${postTag}`;
   const pj = nlName('proj', t.project_id);
   const memo = [nlName('payee', t.payee_id), pj && '#' + pj, t.memo].filter(Boolean).map(x => ` · ${esc(x)}`).join('');
+  const projectMemo = [t.memo, nlName('payee', t.payee_id), burden].filter(Boolean).map(esc).join(' · ');
+  const summary = projectView ? projectMemo : esc(sub) + memo;
   return `<div class="row" data-tx="${t.id}" role="button" tabindex="0">
     ${selectable ? `<input type="checkbox" data-sel="${t.id}" aria-label="選取" ${S.sel.has(t.id) ? 'checked' : ''}>` : ''}${dcol}
     <span class="dot ${cls}">${esc(dot)}</span>
-    <span class="main"><span class="t">${esc(title)}</span><span class="s">${esc(sub)}${memo}</span></span>
+    <span class="main"><span class="t">${esc(title)}</span><span class="s${projectView ? ' project-memo' : ''}">${summary}</span></span>
     <span class="amt">${amtHtml}</span></div>`;
 }
 function bindRows(root, txs) {
@@ -2888,7 +2929,7 @@ async function openNamed(k, id) {
       ${personShares.size ? `<div class="field" style="margin-bottom:10px"><label for="nlperson">依人物查看支出</label><select id="nlperson"><option value="">全部／我的支出／收入</option>${[...personShares.keys()].map(cp => `<option value="${esc(cp)}">${esc(S.cpMap.get(+cp)?.name || '其他人')} 支出</option>`).join('')}</select></div>` : ''}
       <div id="piebox"></div></div>` : ''}
     <div><div class="sectionhead" style="margin-bottom:6px"><h2 id="nlrecordtitle">紀錄</h2>${txs.length ? '<button type="button" class="linkbtn" id="nlflow">在流水中篩選 ›</button>' : ''}</div>
-    <div id="nlfilterbar" hidden style="margin:6px 0;display:flex;justify-content:space-between;gap:8px"><span class="hint" id="nlfiltertext"></span><button type="button" class="linkbtn" id="nlclear">清除篩選</button></div><div id="nlrecords">${txs.length ? `<div class="list" style="box-shadow:none;border:1px solid var(--line)">${txs.filter(t=>!isZeroSplit(t)).map((t, i, a) => txRow(t, { prev: a[i - 1], showDate: true })).join('')}</div>` : '<p class="hint">還沒有紀錄。</p>'}</div></div>
+    <div id="nlfilterbar" hidden style="margin:6px 0;display:flex;justify-content:space-between;gap:8px"><span class="hint" id="nlfiltertext"></span><button type="button" class="linkbtn" id="nlclear">清除篩選</button></div><div id="nlrecords">${txs.length ? `<div class="list" style="box-shadow:none;border:1px solid var(--line)">${txs.filter(t=>!isZeroSplit(t)).map((t, i, a) => txRow(t, { prev: a[i - 1], showDate: true, projectView:k === 'proj' })).join('')}</div>` : '<p class="hint">還沒有紀錄。</p>'}</div></div>
     <div class="two"><button class="btn ghost" id="nledit">改名／隱藏</button><button class="btn danger" id="nldel">刪除</button></div>
     <p class="hint" id="nldelhint" hidden style="margin:0">刪除後，${txs.length} 筆紀錄會變成沒有${N.label}，紀錄本身不會刪除。</p></div>`, root => {
     bindRows(root, txs);
@@ -2907,8 +2948,8 @@ async function openNamed(k, id) {
       box.innerHTML = filtered.length ? `<div class="list" style="box-shadow:none;border:1px solid var(--line)">${filtered.map((t,i,a) => {
         const src = original.get(t.sourceId ?? t.id) || t;
         const who = t.sourceId != null ? S.cpMap.get(t.cp)?.name || '其他人' : '我';
-        const display = {...src, ...t, id:src.id, kind:t.kind, counterparty_id:null, to_account_id:null, trade_side:null, memo:[who + '負擔',src.memo].filter(Boolean).join('・')};
-        return txRow(display,{prev:a[i-1],showDate:true, projectShare:true});
+        const display = {...src, ...t, id:src.id, kind:t.kind, counterparty_id:null, to_account_id:null, trade_side:null, memo:k === 'proj' ? src.memo : [who + '負擔',src.memo].filter(Boolean).join('・')};
+        return txRow(display,{prev:a[i-1],showDate:true, projectShare:true, projectView:k === 'proj', burden:who + '負擔'});
       }).join('')}</div>` : '<p class="hint">沒有符合的紀錄。</p>';
       bindRows(box, txs);
     };
