@@ -763,7 +763,7 @@ async function resolveNamed(k, name) {
   if (error) throw error;
   S.nl[k].push(data); S.nlMap[k].set(data.id, data); return data.id;
 }
-let TX_COLS = 'id,kind,occurred_at,posted_on,post_date,day_trade,account_id,to_account_id,amount,to_amount,category_id,memo,counterparty_id,quantity,unit_price,fee,tax,trade_side,split_id,split_total';
+let TX_COLS = 'id,kind,occurred_at,posted_on,post_date,day_trade,account_id,to_account_id,amount,to_amount,category_id,memo,counterparty_id,quantity,unit_price,fee,tax,trade_side,split_id,split_total,split_details';
 const TX_BASE = TX_COLS;
 const INV_TYPES = ['stock', 'fund', 'investment'];
 const isInv = a => a && INV_TYPES.includes(a.account_type);
@@ -2791,7 +2791,9 @@ async function openNamed(k, id) {
   const txs = await fetchAll(() => sb.from('transactions').select(TX_COLS).eq('ledger_id', S.ledger.id).eq(N.col, id).order('occurred_at', { ascending: false }).order('id', { ascending: false }));
   // 其他人的份額：我先付的分攤（轉到應收、有對象）＋對方先付的分攤（帳單總額 − 我的份額），分類沿用同一組分攤的支出
   const oth = [];
+  const modern = new Set(txs.filter(t=>t.split_details?.version===1).map(t=>t.split_id));
   for (const t of txs) {
+    if(modern.has(t.split_id)){if(t.split_details?.version===1)for(const p of t.split_details.participants)if(p.person_id!==null&&+p.amount>0)oth.push({sourceId:t.id,kind:'expense',account_id:t.account_id,amount:+p.amount,category_id:t.category_id,occurred_at:t.occurred_at,cp:p.person_id});continue;}
     if (!t.counterparty_id) continue;
     const A = acct(t.account_id), B = acct(t.to_account_id);
     if (t.split_id && t.kind === 'transfer' && isRec(B)) {
@@ -3433,24 +3435,20 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
   let drawHold = () => {}, updInv = () => {};
 
   // 分攤：金額填整筆帳單；我付→我的份額記支出、對方份額記借出；對方付→我的份額記為對方代付（應付款項）
-  const splitCalc = () => { const total = num(st.amount) || 0, mine = st.splitShare === 'half' ? Math.round(total / 2 * 100) / 100 : num(st.mine); return { total, mine, other: isFinite(mine) ? Math.round((total - mine) * 100) / 100 : NaN }; };
-  const splitBlock = () => `<label class="toggle splittoggle"><input type="checkbox" id="fsplit" ${st.split ? 'checked' : ''}> 和別人分攤這筆</label>
-    ${st.split ? `<div class="card splitcard">
-      <div class="field"><label for="fscp">和誰分攤</label><select id="fscp">${cpOptions(st.splitCp)}</select></div>
-      <div class="field" id="fscpnw" ${st.splitCp === '__new' ? '' : 'hidden'}><label for="fscpn">新對象名字</label><input id="fscpn" value="${esc(st.splitNew || '')}"></div>
-      <div class="field"><label>誰付的錢</label><div class="seg" role="group"><button type="button" data-payer="me" aria-pressed="${st.splitPayer === 'me'}">我先付</button><button type="button" data-payer="them" aria-pressed="${st.splitPayer === 'them'}">對方先付</button></div></div>
-      <div class="field"><label>我的份額</label><div class="seg" role="group"><button type="button" data-share="half" aria-pressed="${st.splitShare === 'half'}">各半</button><button type="button" data-share="custom" aria-pressed="${st.splitShare === 'custom'}">自訂金額</button></div></div>
-      ${st.splitShare === 'custom' ? `<div class="field"><label for="fmine">我負擔的金額</label><input id="fmine" class="num" inputmode="decimal" value="${esc(st.mine)}" placeholder="0"></div>` : ''}
-      <div id="splitsum" class="hint"></div></div>` : ''}`;
-  const drawSplit = root => {
-    const el = $('#splitsum', root); if (!el) return;
-    const { total, mine, other } = splitCalc(), cpName = st.splitCp && st.splitCp !== '__new' ? S.cpMap.get(+st.splitCp)?.name : (st.splitNew || '對方');
-    if (!total) { el.textContent = '先在上面填整筆帳單金額。'; return; }
-    if (!isFinite(mine) || mine < 0 || mine > total) { el.textContent = '我負擔的金額要介於 0 和帳單金額之間。'; return; }
-    el.innerHTML = st.splitPayer === 'me'
-      ? `會記成：支出 <strong class="num">${money(mine)}</strong>（我的份額）＋ 借出給 ${esc(cpName)} <strong class="num">${money(other)}</strong>，都從付款帳戶扣。`
-      : `會記成：支出 <strong class="num">${money(mine)}</strong>，由 ${esc(cpName)} 代付（記到應付款項）。${esc(cpName)} 的份額 ${money(other)} 計入專案全案支出，不計入我的支出。`;
+  const splitKeys = () => ['me', ...(st.splitPeople || []).map(String)];
+  const personName = k => k === 'me' ? '我' : S.cpMap.get(+k)?.name || '其他人';
+  const splitCalc = () => {
+    const total = num(st.amount), cents = Math.round(total * 100), keys = splitKeys(), method = st.splitShare;
+    const raw = keys.map(k => Number(st.splitValues?.[k] ?? 0));
+    const valid = Number.isFinite(total) && total > 0 && keys.length > 1 && raw.every(v => Number.isFinite(v) && v >= 0);
+    let amounts = method === 'half' ? keys.map((k,i) => Math.floor(cents/keys.length) + (i < cents%keys.length ? 1 : 0)) : method === 'ratio' ? raw.map(v => Math.floor(cents*v/100)) : raw.map(v => Math.round(v*100));
+    const sum = raw.reduce((a,b)=>a+b,0);
+    if(method === 'ratio' && Math.abs(sum-100)<1e-7) { let left=cents-amounts.reduce((a,b)=>a+b,0); const order=raw.map((v,i)=>[i,cents*v/100-amounts[i]]).sort((a,b)=>b[1]-a[1]); for(let j=0;j<left;j++) amounts[order[j%order.length][0]]++; }
+    const ok=valid && (method !== 'ratio' || Math.abs(sum-100)<1e-7) && amounts.reduce((a,b)=>a+b,0)===cents;
+    return {total:cents/100,mine:amounts[0]/100,parts:keys.map((k,i)=>({person_id:k==='me'?null:+k,amount:amounts[i]/100})),ok};
   };
+  const splitBlock = () => `<label class="toggle splittoggle"><input type="checkbox" id="fsplit" ${st.split?'checked':''}> 和別人分攤這筆</label>${st.split?`<div class="card splitcard"><label>和誰分攤（可複選）</label>${S.cps.filter(c=>!c.hidden || splitKeys().includes(String(c.id))).map(c=>`<label class="toggle"><input type="checkbox" data-mperson="${c.id}" ${splitKeys().includes(String(c.id))?'checked':''}> ${esc(c.name)}</label>`).join('')}<div class="two"><input id="fmnew" placeholder="新對象名字"><button type="button" class="btn ghost" id="fmadd">新增對象</button></div><div class="field"><label>誰付的錢</label><select id="fmpayer">${splitKeys().map(k=>`<option value="${k}" ${String(st.splitPayerId||'me')===k?'selected':''}>${esc(personName(k))}</option>`).join('')}</select></div><div class="field"><label>分攤方式</label><div class="seg">${[['half','平均'],['custom','自訂金額'],['ratio','比例 %']].map(([k,n])=>`<button type="button" data-share="${k}" aria-pressed="${st.splitShare===k}">${n}</button>`).join('')}</div></div>${splitKeys().map(k=>`<div class="field"><label>${esc(personName(k))} ${st.splitShare==='ratio'?'比例 %':'負擔金額'}</label>${st.splitShare==='half'?`<span data-mamount="${k}"></span>`:`<input data-mvalue="${k}" inputmode="decimal" value="${esc(st.splitValues?.[k]??0)}">`}</div>`).join('')}<div id="splitsum" class="hint"></div></div>`:''}`;
+  const drawSplit = root => { const el=$('#splitsum',root); if(!el)return; const c=splitCalc(); $$('[data-mamount]',root).forEach((e,i)=>e.textContent=money(c.parts[i].amount)); el.textContent=c.ok?`我的支出 ${money(c.mine)}；全案 ${money(c.total)}；${st.splitPayerId && st.splitPayerId!=='me'?'我的應付 '+money(c.mine):'我的應收 '+money(c.total-c.mine)}`:'請確認分攤對象、金額合計及比例（100%）。'; };
   // 設為定期：支出、收入、轉帳、投資買進（分攤、借貸、分錄、賣出、當沖不支援）
   const recOK = () => ['expense', 'income', 'transfer'].includes(st.mode) && !st.split || (st.mode === 'invest' && st.side === 'buy');
   const recDefName = () => st.memo.trim() || (st.mode === 'invest' ? `${acct(+st.inv)?.name || ''} 定期定額` : st.mode === 'transfer' ? `${acct(+st.from)?.name || ''} → ${acct(+st.to)?.name || ''}` : catLabel(+st.cat)) || '';
@@ -3476,7 +3474,7 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
           <input id="ffxa" class="num" inputmode="decimal" placeholder="例如 648100" value="${esc(st.fxAmt)}"></div><span class="hint" id="ffxr"></span></div>` : ''}
         ${isDebt(a) && !st.split ? `<div class="field"><label for="fcp">借貸對象（${st.mode === 'expense' ? '誰代付' : '誰'}）</label><select id="fcp">${cpOptions(st.cp)}</select></div><div class="field" id="fcpnw" hidden><label for="fcpn">新對象名字</label><input id="fcpn"></div>` : ''}
         ${st.mode === 'expense' ? splitBlock() : ''}`;
-      if (st.mode === 'expense' && st.split && st.splitPayer === 'them') body = body.replace(/<div class="field"><label for="facc">[\s\S]*?<\/select><\/div>/, '');
+      if (false) body = body.replace(/<div class="field"><label for="facc">[\s\S]*?<\/select><\/div>/, '');
     } else if (st.mode === 'transfer') {
       const A = acct(+st.from), B = acct(+st.to);
       body = `<div class="two"><div class="field"><label for="ffrom">從（貸方） ${defBtn('transferFrom', st.from)}</label><select id="ffrom">${acctOptions(() => true, +st.from)}</select></div>
@@ -3655,11 +3653,13 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
     if (tb) tb.onclick = () => { grab(); Object.assign(st, { mode: 'invest', side: 'buy', inv: +st.to, cash: +st.from, total: String(num(st.amount) || ''), totalTouched: true, fee: '', feeTouched: true, price: '', qty: '', fromTotal: true, hold: null }); render(); setTimeout(() => g('fqty')?.focus(), 50); };
     $$('[data-side]', root).forEach(b => b.onclick = () => { grab(); st.side = b.dataset.side; Object.assign(st, { costTouched: false, cost: '', totalTouched: false, taxTouched: false, tax: '' }); render(); });
     const sp = g('fsplit');
-    if (sp) sp.onchange = () => { grab(); st.split = sp.checked; if (st.split && !st.splitCp) { const lastCp = LS.get('splitCp', null); st.splitCp = lastCp && S.cpMap.has(lastCp) ? lastCp : null; } render(); };
-    $$('[data-payer]', root).forEach(b => b.onclick = () => { grab(); st.splitPayer = b.dataset.payer; render(); });
-    $$('[data-share]', root).forEach(b => b.onclick = () => { grab(); st.splitShare = b.dataset.share; if (st.splitShare === 'custom' && !st.mine) { const c = splitCalc(); st.mine = c.total ? String(Math.round(c.total / 2 * 100) / 100) : ''; } render(); });
-    if (g('fscp')) g('fscp').onchange = () => { grab(); g('fscpnw').hidden = st.splitCp !== '__new'; drawSplit(root); };
-    ['famt', 'fmine', 'fscpn'].forEach(id => { const el = g(id); if (el && st.split) el.addEventListener('input', () => { grab(); drawSplit(root); }); });
+    if(sp) sp.onchange=()=>{grab();st.split=sp.checked;st.splitPeople??=[];render();};
+    $$('[data-mperson]',root).forEach(e=>e.onchange=()=>{grab();const k=+e.dataset.mperson;st.splitPeople=e.checked?[...new Set([...(st.splitPeople||[]),k])]:(st.splitPeople||[]).filter(v=>v!==k);if(!splitKeys().includes(String(st.splitPayerId)))st.splitPayerId='me';st.splitPayer=st.splitPayerId==='me'?'me':'them';render();});
+    if(g('fmadd'))g('fmadd').onclick=async()=>{try{grab();const k=await resolvePerson('__new',g('fmnew').value);st.splitPeople=[...new Set([...(st.splitPeople||[]),k])];render();}catch(e){toast(e.message);}};
+    if(g('fmpayer'))g('fmpayer').onchange=()=>{grab();st.splitPayerId=g('fmpayer').value;st.splitPayer=st.splitPayerId==='me'?'me':'them';render();};
+    $$('[data-share]',root).forEach(b=>b.onclick=()=>{grab();const c=splitCalc();st.splitShare=b.dataset.share;st.splitValues=Object.fromEntries(splitKeys().map((k,i)=>[k,st.splitShare==='ratio'?(c.total?+(c.parts[i].amount/c.total*100).toFixed(6):0):c.parts[i].amount]));if(st.splitShare==='ratio')st.splitValues.me=+(100-splitKeys().slice(1).reduce((a,k)=>a+st.splitValues[k],0)).toFixed(6);render();});
+    $$('[data-mvalue]',root).forEach(e=>e.oninput=()=>{st.splitValues??={};st.splitValues[e.dataset.mvalue]=e.value;drawSplit(root);});
+    if(g('famt')&&st.split)g('famt').addEventListener('input',()=>{grab();drawSplit(root);});
     drawSplit(root);
     $$('[data-pl]', root).forEach(b => b.onclick = () => { grab(); st.dayPL = b.dataset.pl; render(); });
     $$('[data-method]', root).forEach(b => b.onclick = () => { grab(); st.method = b.dataset.method; LS.set('costMethod', st.method); st.costTouched = false; render(); });
@@ -3712,7 +3712,7 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
     const afterSave = async msg => {
       await reloadAll();
       if (!(isDesk() && !tx)) { closeSheet(); toast(msg); return; }
-      Object.assign(st, { amount: '', to_amount: '', memo: '', memo2: '', memo2Touched: false, split: false, mine: '', payee: '', project: '', payeeNew: '', projectNew: '', more: false,
+      Object.assign(st, { amount: '', to_amount: '', memo: '', memo2: '', memo2Touched: false, split: false, splitPeople: [], splitPayerId: 'me', splitPayer: 'me', splitShare: 'half', splitValues: {}, mine: '', payee: '', project: '', payeeNew: '', projectNew: '', more: false,
         qty: '', price: '', fee: '', tax: '', total: '', cost: '', feeTouched: false, taxTouched: false, totalTouched: false, costTouched: false, fromTotal: false, stock: '', hold: null, posted: '' });
       if (st.rec) st.rec.on = false;
       const n = toLocalInput(new Date()); st.time = n.slice(11);
@@ -3744,30 +3744,25 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
         if (fxOK) LS.set('fxCur', st.fxCur);
         if (st.mode === 'expense' && st.split) {
           if (!st.cat) return err('請選分類。');
-          const { total, mine, other } = splitCalc();
-          if (!(mine >= 0) || mine > total) return err('我負擔的金額要介於 0 和帳單金額之間。');
-          if (!st.splitCp) return err('請選擇和誰分攤。');
-          if (st.cat === '__new') st.cat = await createCategory(st.mode, st.newCat, st.newCatP);
-          const cp = await resolvePerson(st.splitCp === '__new' ? '__new' : String(st.splitCp), st.splitNew);
-          const sid = newId(), base = { ledger_id: S.ledger.id, occurred_at: row.occurred_at, payee_id: row.payee_id, project_id: row.project_id, posted_on: cardIn() && st.posted && st.posted !== st.when ? st.posted : null, split_id: sid, quantity: null, unit_price: null, fee: null, tax: null, trade_side: null };
-          const cname = catLabel(+st.cat), rows = [];
-          if (st.splitPayer === 'me') {
-            const A = acct(+st.acc); if (!A || isDebt(A)) return err('請選你付款的帳戶。');
-            const recv = await debtFor('receivable', A.currency);
-            const fxPart = v => S.fxReady ? (fxOK && total > 0 ? { fx_currency: st.fxCur, fx_amount: Math.round(fxA * v / total * 100) / 100 } : { fx_currency: null, fx_amount: null }) : {};
-            if (mine > 0) rows.push({ ...base, ...fxPart(mine), kind: 'expense', account_id: A.id, to_account_id: null, to_amount: null, amount: mine, category_id: +st.cat, counterparty_id: null, memo: row.memo, split_total: total });
-            if (other > 0) rows.push({ ...base, ...fxPart(other), kind: 'transfer', account_id: A.id, to_account_id: recv, amount: other, to_amount: other, category_id: +st.cat, counterparty_id: cp, memo: ((st.memo2Touched ? st.memo2 : st.memo) || '').trim() || `${cname} 分攤`, split_total: mine > 0 ? null : total });
-          } else {
-            const pay = defaultDebt('payable', 'TWD'); if (!pay) return err('帳本裡還沒有應付款項帳戶，請先到帳戶頁新增。');
-            // 零份額只記專案花費，不增加個人應付金額。
-            rows.push({ ...base, kind: 'expense', account_id: pay, to_account_id: null, to_amount: null, amount: mine, category_id: +st.cat, counterparty_id: cp, memo: row.memo, split_total: total });
-          }
+          const {total,mine,parts,ok}=splitCalc(); if(!ok)return err('請確認分攤金額及對象。');
+          if(st.cat==='__new')st.cat=await createCategory(st.mode,st.newCat,st.newCatP);
+          const payer=st.splitPayerId && st.splitPayerId!=='me'?+st.splitPayerId:null;
+          const A=acct(+st.acc);if(!A||isDebt(A))return err('請選一般帳戶（用於決定幣別）。');
+          const sid=newId(), details={version:1,payer_id:payer,method:st.splitShare,participants:parts,account_id:A.id,values:st.splitValues||{}};
+          const base={ledger_id:S.ledger.id,occurred_at:row.occurred_at,payee_id:row.payee_id,project_id:row.project_id,posted_on:cardIn()&&st.posted&&st.posted!==st.when?st.posted:null,split_id:sid,category_id:+st.cat,memo:row.memo};
+          const fxPart=v=>S.fxReady&&fxOK&&v>0&&Math.round(fxA*v/total*100)>0?{fx_currency:st.fxCur,fx_amount:Math.round(fxA*v/total*100)/100}:{};
+          const rows=[];
+          if(payer===null){
+            rows.push({...base,...fxPart(mine),kind:'expense',account_id:A.id,amount:mine,split_total:total,split_details:details});
+            const others=parts.filter(p=>p.person_id!==null&&p.amount>0);
+            if(others.length){const recv=await debtFor('receivable',A.currency);for(const p of others)rows.push({...base,...fxPart(p.amount),kind:'transfer',account_id:A.id,to_account_id:recv,to_amount:p.amount,amount:p.amount,counterparty_id:p.person_id,memo:(st.memo2Touched?st.memo2:row.memo)||row.memo});}
+          }else{const pay=await debtFor('payable',A.currency);rows.push({...base,kind:'expense',account_id:pay,amount:mine,counterparty_id:payer,split_total:total,split_details:details});}
           // 先寫入新的，成功後才刪舊的：中途失敗頂多多一份，不會整筆消失
           const ins = await sb.from('transactions').insert(rows); if (ins.error) throw ins.error;
           if (tx) { const d = tx.split_id ? await sb.from('transactions').delete().eq('split_id', tx.split_id) : await sb.from('transactions').delete().eq('id', tx.id); if (d.error) throw d.error; }
-          LS.set('splitCp', cp);
+          LS.set('splitCp', parts.find(p=>p.person_id!==null)?.person_id);
           if (st.splitPayer === 'me') { const last = LS.get('last', {}); last.expense = +st.acc; LS.set('last', last); }
-          await afterSave(tx ? '已更新分攤' : `已記下：我的份額 ${money(mine)}${st.splitPayer === 'me' && other > 0 ? `、${S.cpMap.get(cp)?.name || '對方'} 欠 ${money(other)}` : ''}`);
+          await afterSave(tx ? '已更新分攤' : '已記下多人分攤');
           return;
         } else if (st.mode === 'expense' || st.mode === 'income') {
           if (!st.cat) return err('請選分類。');
@@ -3879,6 +3874,9 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
         acc: payerThem ? st.acc : (exp || loan).account_id, splitCp: (payerThem ? exp.counterparty_id : loan?.counterparty_id) ?? null,
         splitShare: Math.abs(mine * 2 - total) < 0.01 ? 'half' : 'custom', mine: String(mine), memo: exp?.memo || (loan && !exp ? loan.memo : '') || '',
         memo2: loan?.memo || '', memo2Touched: !!loan });
+      const detail=data.find(t=>t.split_details?.version===1)?.split_details;
+      if(detail){Object.assign(st,{splitPeople:detail.participants.filter(p=>p.person_id!==null).map(p=>p.person_id),splitPayerId:detail.payer_id===null?'me':String(detail.payer_id),splitPayer:detail.payer_id===null?'me':'them',splitShare:detail.method,splitValues:detail.method==='ratio'?detail.values:Object.fromEntries(detail.participants.map(p=>[p.person_id??'me',p.amount])),acc:detail.account_id||st.acc});}
+      else {const cp=st.splitCp;st.splitPeople=cp?[cp]:[];st.splitPayerId=payerThem?String(cp):'me';st.splitValues={me:mine,[cp]:total-mine};}
       const fxs = data.filter(t => +t.fx_amount > 0); if (fxs.length) Object.assign(st, { fxCur: fxs[0].fx_currency, fxAmt: String(+fxs.reduce((a, t) => a + +t.fx_amount, 0).toFixed(2)) });
       if (!copy) Object.assign(st, { when: lts2.slice(0, 10), time: lts2.slice(11) });
       if (!st.cat) st.cat = catTops('expense')[0]?.id;
