@@ -648,6 +648,7 @@ function makeDemo(empty = false) {
         db.ledgers = table.filter(r => !match(r)); return { data: null, error: null }; }
       if (this.op === 'delete') {
         const gone = table.filter(match), fk = { data: null, error: { code: '23503', message: 'still referenced' } };
+        if (this.t === 'counterparties' && gone.some(c => db.transactions.some(t => t.ledger_id === c.ledger_id && cpReferenced(t,c.id)))) return fk;
         if (this.t === 'accounts' && gone.some(a => db.transactions.some(t => t.account_id === a.id || t.to_account_id === a.id))) return fk;
         const nk = { payees: 'payee_id', projects: 'project_id' }[this.t]; if (nk) for (const t of db.transactions) if (gone.some(x => x.id === t[nk])) t[nk] = null;
         if (this.t === 'categories' && gone.some(c => db.transactions.some(t => t.category_id === c.id) || db.categories.some(k => k.parent_id === c.id))) return fk;
@@ -1051,7 +1052,7 @@ function openMe() {
         ['mAccts', 'wallet', '帳戶', '現金、銀行、信用卡、投資等，調整順序或隱藏'],
         ['mCats', 'tag', '分類', '支出與收入的分類，新增、改名或排序'],
         ['mProj', 'folder', '專案', '旅行、裝潢等專款，統計各自花了多少'],
-        ['mPayee', 'user', '收付人', '店家、房東等收付款的對象']])}
+        ['mPayee', 'user', '收付人', '店家、房東等收付款的對象'], ['mCp', 'user', '分攤對象管理', '新增、改名、排序及顯示隱藏']])}
       ${setGroup('記帳輔助', [
         ['mPrefs', 'star', '記帳預設', '記一筆時預先帶入的帳戶和分類'],
         ['mRecur', 'repeat', '定期紀錄', '房租、薪水、定期定額，到期提醒你確認'],
@@ -1066,6 +1067,7 @@ function openMe() {
     $('#mPrefs', root).onclick = () => openPrefs();
     $('#mProj', root).onclick = () => manageNamed('proj');
     $('#mPayee', root).onclick = () => manageNamed('payee');
+    $('#mCp', root).onclick = managePeople;
     $('#mLedger', root).onclick = () => openLedgers();
     $('#mRecur', root).onclick = () => openRecurList();
     $('#mMemos', root).onclick = () => openMemos();
@@ -2385,7 +2387,6 @@ async function viewLoans() {
   for (const m of per.values()) { const b = m.TWD || 0; if (b > 0) owedMe += b; else iOwe += b; }
   const open = [], settled = [];
   for (const c of S.cps) {
-    if (c.hidden) continue;
     const m = per.get(c.id) || {}; const nonzero = Object.entries(m).filter(([, b]) => Math.abs(b) >= 0.005);
     (nonzero.length ? open : settled).push([c, nonzero]);
   }
@@ -2447,7 +2448,27 @@ async function resolvePerson(value, newName) {
   if (error) throw error;
   S.cps.push(data); S.cpMap.set(data.id, data); return data.id;
 }
+function cpReferenced(t, id) {
+  const d=t.split_details; return String(t.counterparty_id)===String(id) || String(d?.payer_id)===String(id) || (Array.isArray(d?.participants) && d.participants.some(p=>String(p.person_id)===String(id)));
+}
+function managePeople() {
+  asPage('manageCp', managePeople);
+  const ledger=S.ledger.id, list=S.cps.slice();
+  openSheet(`<div class="sheethead"><h2>分攤對象管理</h2><button class="iconbtn" data-close aria-label="關閉">✕</button></div><div class="form"><p class="hint">拖曳左側把手或使用上下箭頭排序。隱藏只影響新增分攤選單，歷史及借貸仍保留。</p><button class="btn" id="cpAdd">＋ 新增對象</button><div class="list">${list.map((c,i)=>`<div class="row mrow ${c.hidden?'ishidden':''}" data-cpm="${c.id}" style="gap:8px;flex-wrap:wrap"><button type="button" class="linkbtn" data-grip="${c.id}" aria-label="拖曳排序" style="touch-action:none;cursor:grab;font-size:22px">☰</button><button type="button" class="linkbtn" data-up="${c.id}" ${i===0?'disabled':''} aria-label="上移">↑</button><button type="button" class="linkbtn" data-down="${c.id}" ${i===list.length-1?'disabled':''} aria-label="下移">↓</button><button type="button" class="mmain" data-cpedit="${c.id}"><span class="t">${esc(c.name)}</span><span class="s">${c.hidden?'已隱藏':'顯示中'}</span></button><button type="button" class="btn small ghost" data-cphide="${c.id}">${c.hidden?'顯示':'隱藏'}</button><button type="button" class="btn small danger" data-cpdel="${c.id}">刪除</button></div>`).join('')}</div><p class="hint">已被交易引用的對象不能刪除。</p></div>`, root=>{
+    let busy=false;
+    const run=async fn=>{if(busy)return;busy=true;try{await fn();await reloadAll();if(S.ledger.id===ledger && SH.cur?.key==='manageCp')managePeople();}catch(e){fail(e);}finally{busy=false;}};
+    const reorder=(id,target)=>{if(id===target)return;const ids=list.map(c=>c.id),from=ids.indexOf(id),to=ids.indexOf(target);if(from<0||to<0)return;ids.splice(from,1);ids.splice(to,0,id);run(async()=>{for(let i=0;i<ids.length;i++){const r=await sb.from('counterparties').update({sort_order:i+1}).eq('ledger_id',ledger).eq('id',ids[i]);if(r.error)throw r.error;}});};
+    $('#cpAdd',root).onclick=()=>editPerson(null);
+    $$('[data-cpedit]',root).forEach(b=>b.onclick=()=>editPerson(+b.dataset.cpedit));
+    $$('[data-up]',root).forEach((b,i)=>b.onclick=()=>reorder(list[i].id,list[i-1]?.id));
+    $$('[data-down]',root).forEach((b,i)=>b.onclick=()=>reorder(list[i].id,list[i+1]?.id));
+    $$('[data-grip]',root).forEach(b=>{b.onpointerdown=e=>{if(busy)return;e.preventDefault();b.setPointerCapture(e.pointerId);b.style.opacity='.5';};b.onpointercancel=()=>{b.style.opacity='';};b.onpointerup=e=>{b.style.opacity='';const r=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-cpm]');if(r)reorder(+b.dataset.grip,+r.dataset.cpm);};});
+    $$('[data-cphide]',root).forEach(b=>b.onclick=()=>run(async()=>{const c=S.cpMap.get(+b.dataset.cphide);const r=await sb.from('counterparties').update({hidden:!c.hidden}).eq('ledger_id',ledger).eq('id',c.id);if(r.error)throw r.error;}));
+    $$('[data-cpdel]',root).forEach(b=>b.onclick=()=>run(async()=>{const id=+b.dataset.cpdel,c=S.cpMap.get(id);const txs=await fetchAll(()=>sb.from('transactions').select('id,counterparty_id,split_details').eq('ledger_id',ledger).order('id'));if(txs.some(t=>cpReferenced(t,id)))throw new Error('已有歷史交易，請改用隱藏。');if(!confirm('確定刪除「'+c.name+'」？'))return;const r=await sb.from('counterparties').delete().eq('ledger_id',ledger).eq('id',id);if(r.error)throw r.error;toast('已刪除對象');}));
+  });
+}
 function editPerson(id) {
+  asPage("editCp" + (id || "new"), () => editPerson(id));
   const c = id ? S.cpMap.get(id) : null;
   openSheet(`<div class="sheethead"><h2>${c ? '編輯對象' : '新增借貸對象'}</h2><button class="iconbtn" data-close aria-label="關閉">✕</button></div>
     <form class="form" id="ef">
@@ -3328,7 +3349,7 @@ function editCat(id, { kind, parent } = {}) {
     };
   });
 }
-function cpOptions(selected) { return `<option value="">（選擇對象）</option>${S.cps.filter(c => !c.hidden || c.id === selected).map(c => `<option value="${c.id}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__new">＋ 新增對象…</option>`; }
+function cpOptions(selected, includeHidden = true) { return `<option value="">（選擇對象）</option>${S.cps.filter(c => includeHidden || !c.hidden || c.id === selected).map(c => `<option value="${c.id}" ${c.id === selected ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="__new">＋ 新增對象…</option>`; }
 function defaultDebt(type, cur) { const l = S.accts.filter(a => a.account_type === type); return (l.find(a => a.currency === cur) || l[0])?.id; }
 // 分攤用：一定要同幣別的應收／應付帳戶；沒有就自動建一個「應收款項（VND）」
 async function debtFor(type, cur) {
