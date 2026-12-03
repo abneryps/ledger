@@ -617,7 +617,7 @@ function makeDemo(empty = false) {
     lt(k, v) { this.f.push(r => r[k] < v); return this; }
     or(expr) {
       const parts = splitTop(expr).map(p => { const [col, op, ...rest] = p.split('.'); const val = rest.join('.');
-        return op === 'in' ? (r => val.replace(/[()]/g, '').split(',').includes(String(r[col]))) : op === 'ilike' ? (r => (r[col] || '').toLowerCase().includes(val.replace(/\*/g, '').toLowerCase())) : (r => String(r[col]) === val); });
+        return op === 'is' ? (r => val === 'null' ? r[col] == null : String(r[col]) === val) : op === 'neq' ? (r => r[col] != null && String(r[col]) !== val) : op === 'in' ? (r => val.replace(/[()]/g, '').split(',').includes(String(r[col]))) : op === 'ilike' ? (r => (r[col] || '').toLowerCase().includes(val.replace(/\*/g, '').toLowerCase())) : (r => String(r[col]) === val); });
       this.f.push(r => parts.some(fn => fn(r))); return this;
     }
     order(k, o = {}) { this.ord.push([k, o.ascending !== false]); return this; }
@@ -1415,7 +1415,20 @@ function journal(t) {
     default: return neg ? { dr: '餘額調整', cr: an, amount: abs, cur, sign: '−' } : { dr: an, cr: '餘額調整', amount: abs, cur, sign: abs ? '+' : '' };
   }
 }
+// 0 元分攤是帳單資料載體，不是個人帳務流水。其他 0 元交易（例如配股）不受影響。
+const isZeroSplit = t => t.split_id != null && t.kind === 'expense' && t.amount != null && Number(t.amount) === 0;
+const visibleLedger = q => q.or('split_id.is.null,kind.neq.expense,amount.neq.0');
+const isExternalOnlySplit = t => isZeroSplit(t) && (t.split_details?.version === 1 ? t.split_details.payer_id != null : isPay(acct(t.account_id)));
+const namedRecord = (t, k) => !isZeroSplit(t) || (k === 'proj' && isExternalOnlySplit(t));
+async function openZeroSplitManager() {
+  const head = `<div class="sheethead"><h2>無個人支出的分攤</h2><button class="iconbtn" data-close aria-label="關閉">✕</button></div>`;
+  openSheet(head + '<div class="spinner">載入中…</div>');
+  const rows = await fetchAll(() => sb.from('transactions').select(TX_COLS).eq('ledger_id', S.ledger.id).eq('kind','expense').eq('amount',0).not('split_id','is',null).order('occurred_at',{ascending:false}).order('id',{ascending:false}));
+  const list = rows.filter(isExternalOnlySplit);
+  openSheet(head + `<div class="form"><p class="hint">其他人付款、自己不負擔的帳單。不計入個人流水及收支；點選可編輯或刪除整組分攤。</p>${list.length ? `<div class="list">${list.map(t=>`<button type="button" class="row" data-zero-edit="${t.id}" style="width:100%;text-align:left"><span class="main"><span class="t">${esc(catLabel(t.category_id)||'未分類')}・${esc(S.cpMap.get(t.split_details?.payer_id ?? t.counterparty_id)?.name||'對方')}付款</span><span class="s">${fmtD(new Date(t.occurred_at))} ${esc(t.memo||'')}</span></span><span class="num">${money(+t.split_total||0,acct(t.account_id)?.currency||'TWD')}</span><span class="go">›</span></button>`).join('')}</div>` : '<p class="hint">沒有這類分攤帳單。</p>'}</div>`, root=>{ $$('[data-zero-edit]',root).forEach(b=>b.onclick=()=>{const t=list.find(x=>String(x.id)===b.dataset.zeroEdit);if(t)openForm({tx:t});}); });
+}
 function txRow(t, { showDate = false, selectable = false, accountId = null, person = false, prev = null, projectShare = false } = {}) {
+  if (isZeroSplit(t)) return '';
   const A = acct(t.account_id), B = acct(t.to_account_id), lt = loanType(t);
   const cp = t.counterparty_id ? S.cpMap.get(t.counterparty_id) : null;
   let title, cls, dot, amtHtml, plHtml = '', plainAmt = false, fxSide = null;
@@ -1618,7 +1631,8 @@ async function viewFlow() {
     ${S.ft.length ? `<div class="tags">${S.ft.map((g, i) => `<button type="button" class="tag" data-untag="${i}" aria-label="取消 ${esc(tagLabel(g))}">${esc(tagLabel(g))} <span aria-hidden="true">✕</span></button>`).join('')}${S.ft.length > 1 ? '<button type="button" class="linkbtn" id="untagall">全部清除</button>' : ''}</div>` : ''}
     ${S.q && !rangeMode ? '' : `<div class="card flowsum"><img class="peek" src="img/login-shrimp.webp" alt="" width="92" height="92">${rangeMode ? rangeBar('fl', S.fr) : `<div class="monthbar"><button id="prev" aria-label="上個月">‹</button><label class="pickwrap"><strong>${label} <span class="caret">▾</span></strong><input type="month" id="flpick" aria-label="選擇月份" value="${m.getFullYear()}-${pad(m.getMonth() + 1)}"></label><button id="next" aria-label="下個月">›</button></div>`}
       <div class="summary" id="sum" style="margin-top:${rangeMode ? '12px' : '0'}"><div><small>支出</small><span class="num exp">…</span></div><div><small>收入</small><span class="num inc">…</span></div><div><small>結餘</small><span class="num">…</span></div></div><div class="extra" id="sumx"></div></div>`}
-    <div id="days"><div class="spinner">載入中…</div></div>`;
+    <div style="text-align:right"><button type="button" class="linkbtn" id="zeroSplitManager">管理無個人支出的分攤 ›</button></div><div id="days"><div class="spinner">載入中…</div></div>`;
+  $('#zeroSplitManager',v).onclick=()=>openZeroSplitManager().catch(fail);
   $$('[data-fm]', v).forEach(b => b.onclick = () => { S.fm = b.dataset.fm; LS.set('flowMode', S.fm); S.flowShow = 300; viewFlow(); });
   if (rangeMode && $('#flpre')) bindRangeBar(v, 'fl', S.fr, () => { LS.set('flowRange', S.fr); S.flowShow = 300; viewFlow(); });
   if (fresh) { $('#startRec').onclick = () => reconcile(); $('#startAdd').onclick = () => editAccount(null); }
@@ -1642,12 +1656,12 @@ async function viewFlow() {
     const fp = $('#flpick'); fp.onchange = () => { if (!fp.value) return; S.month = new Date(+fp.value.slice(0, 4), +fp.value.slice(5, 7) - 1, 1); S.flowShow = 300; viewFlow(); }; }
   let txs;
   if (S.q && !rangeMode) {
-    let rq = applyTags(sb.from('transactions').select(TX_COLS).eq('ledger_id', L).or(searchOr(S.q)), S.ft);
+    let rq = applyTags(visibleLedger(sb.from('transactions').select(TX_COLS).eq('ledger_id', L)).or(searchOr(S.q)), S.ft);
     const r = await rq.order('occurred_at', { ascending: false }).limit(300);
     if (r.error) throw r.error; txs = r.data;
   } else {
     txs = await fetchAll(() => {
-      let q = sb.from('transactions').select(TX_COLS).eq('ledger_id', L);
+      let q = visibleLedger(sb.from('transactions').select(TX_COLS).eq('ledger_id', L));
       q = rangeMode ? applyRange(q, S.fr) : q.gte('occurred_at', m.toISOString()).lt('occurred_at', addMonths(m, 1).toISOString());
       if (S.q) q = q.or(searchOr(S.q));
       q = applyTags(q, S.ft);
@@ -2156,7 +2170,8 @@ async function openInvAccount(id) {
           : '<div class="card empty">還沒有買賣紀錄。</div>';
       } else {
         const all = txs.slice().reverse();
-        box.innerHTML = all.length ? `<div class="list">${all.map((x, i, a) => txRow(x, { prev: a[i - 1], showDate: true, accountId: id })).join('')}</div>` : '<div class="empty">沒有紀錄。</div>';
+        const shown = all.filter(t=>!isZeroSplit(t));
+        box.innerHTML = shown.length ? `<div class="list">${shown.map((x, i, a) => txRow(x, { prev: a[i - 1], showDate: true, accountId: id })).join('')}</div>` : '<div class="empty">沒有紀錄。</div>';
         bindRows(box, all); return;
       }
       $$('tr[data-tx]', box).forEach(r => r.onclick = () => openForm({ tx: byId.get(+r.dataset.tx) }));
@@ -2327,7 +2342,7 @@ async function openAccount(id) {
     const box = $('#acctTx', root), qEl = $('#ahq', root); qEl.value = F.q;
     const drawRange = () => { if (cardMode) { const P = cardPeriod(a, S.cardK[id] ?? 0); $('#ahrange', root).innerHTML = `<span class="hint">明細：${P.open ? '未出帳' : '帳單'} ${fmtD(P.start)} – ${fmtD(P.end)}（依入帳日）</span>`; return; }
       $('#ahrange', root).innerHTML = rangeBar('ah', F.R); bindRangeBar(root, 'ah', F.R, () => { drawRange(); load(true); }); };
-    const build = () => { let q = sb.from('transactions').select(TX_COLS, { count: 'exact' }).eq('ledger_id', S.ledger.id).or(`account_id.eq.${id},to_account_id.eq.${id}`);
+    const build = () => { let q = visibleLedger(sb.from('transactions').select(TX_COLS, { count: 'exact' }).eq('ledger_id', S.ledger.id)).or(`account_id.eq.${id},to_account_id.eq.${id}`);
       q = cardMode ? periodQ(q) : applyRange(q, F.R); if (F.q) q = q.ilike('memo', `%${F.q}%`);
       if (cardMode) q = q.order('post_date', { ascending: false });
       return q.order('occurred_at', { ascending: false }).order('id', { ascending: false }); };
@@ -2394,7 +2409,7 @@ async function viewLoans() {
   // 尚未指定對象的借貸紀錄（多半是從隨手記匯入的）
   const debtIds = S.accts.filter(isDebt).map(a => a.id);
   if (!debtIds.length) return;
-  const r = await sb.from('transactions').select(TX_COLS, { count: 'exact' }).eq('ledger_id', S.ledger.id).is('counterparty_id', null)
+  const r = await visibleLedger(sb.from('transactions').select(TX_COLS, { count: 'exact' }).eq('ledger_id', S.ledger.id)).is('counterparty_id', null)
     .or(`account_id.in.(${debtIds}),to_account_id.in.(${debtIds})`).order('occurred_at', { ascending: false }).limit(300);
   if (r.error) throw r.error;
   if (!r.data.length) return;
@@ -2479,7 +2494,7 @@ async function openPerson(id) {
       if (my !== seq || !box.isConnected) return;
       const [from, to] = rangeOf(R), all = R.pre === 'all';
       const inR = t => { const d = new Date(t.occurred_at); return (!from || d >= from) && (!to || d < to); };
-      const txs = allTx.filter(inR);
+      const txs = allTx.filter(t => inR(t) && !isZeroSplit(t));
       // 收還款＝把錢付清（對方還我、我還對方）；其他都是新發生的代墊／借款
       const isSettle = t => t.kind === 'transfer' && !(isDebt(acct(t.account_id)) && isDebt(acct(t.to_account_id))) && (isRec(acct(t.account_id)) || isPay(acct(t.to_account_id)));
       const tw = t => personDelta(t).filter(([c]) => c === 'TWD').reduce((s, [, v]) => s + v, 0);
@@ -2705,9 +2720,9 @@ function projSum(txs) {
 }
 async function namedStats(k) {
   const N = NL[k];
-  const txs = await fetchAll(() => sb.from('transactions').select('id,kind,occurred_at,account_id,amount,' + N.col).eq('ledger_id', S.ledger.id).not(N.col, 'is', null).order('id'));
+  const txs = await fetchAll(() => sb.from('transactions').select('id,kind,occurred_at,account_id,amount,split_id,split_details,' + N.col).eq('ledger_id', S.ledger.id).not(N.col, 'is', null).order('id'));
   const st = new Map();
-  for (const t of txs) { const e = st.get(t[N.col]) || { n: 0, e: 0, last: '' }; e.n++; if (t.kind === 'expense' && (acct(t.account_id)?.currency || 'TWD') === 'TWD') e.e += +t.amount; if (t.occurred_at > e.last) e.last = t.occurred_at; st.set(t[N.col], e); }
+  for (const t of txs) { const e = st.get(t[N.col]) || { n: 0, e: 0, last: '' }; if (namedRecord(t,k)) e.n++; if (t.kind === 'expense' && (acct(t.account_id)?.currency || 'TWD') === 'TWD') e.e += +t.amount; if (t.occurred_at > e.last) e.last = t.occurred_at; st.set(t[N.col], e); }
   return st;
 }
 function namedListHtml(k, st, inCard) {
@@ -2841,7 +2856,7 @@ async function openNamed(k, id) {
     ${x.memo ? `<p class="hint" style="margin:0">${esc(x.memo)}</p>` : ''}
     <div class="card" style="box-shadow:none;background:var(--bg)">
       ${curSel ? `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><small class="muted">${cur === 'ALL' ? '全部幣別，外幣依換匯匯率換成台幣（約）' : '幣別（只算該幣別帳戶的收支，不換匯）'}</small>${curSel}</div>` : ''}
-      <div class="summary"><div><small>支出</small><span class="num exp">${money(tw.e, mc)}</span></div><div><small>收入</small><span class="num inc">${money(tw.i, mc)}</span></div><div><small>筆數</small><span class="num">${txs.length}</span></div></div>
+      <div class="summary"><div><small>支出</small><span class="num exp">${money(tw.e, mc)}</span></div><div><small>收入</small><span class="num inc">${money(tw.i, mc)}</span></div><div><small>筆數</small><span class="num">${txs.filter(t=>namedRecord(t,k)).length}</span></div></div>
       ${dates ? `<div class="extra">${esc(dates)}</div>` : ''}
       ${cur === 'ALL' ? `<div class="extra">${curs.filter(c => c !== 'ALL').map(c => `${c} 支出 ${money(by[c].e, c)}`).join('・')}
         ${curs.filter(c => c !== 'ALL' && c !== 'TWD').map(c => { const fi = pfx(c); return `<br>${fi ? `1 ${c} ≈ ${fxFmt(fi.r)} 台幣：${esc(fxExplain(c, fi))}` : `${c} 沒有匯率`}`; }).join('')}
@@ -2852,7 +2867,7 @@ async function openNamed(k, id) {
       ${personShares.size ? `<div class="field" style="margin-bottom:10px"><label for="nlperson">依人物查看支出</label><select id="nlperson"><option value="">全部／我的支出／收入</option>${[...personShares.keys()].map(cp => `<option value="${esc(cp)}">${esc(S.cpMap.get(+cp)?.name || '其他人')} 支出</option>`).join('')}</select></div>` : ''}
       <div id="piebox"></div></div>` : ''}
     <div><div class="sectionhead" style="margin-bottom:6px"><h2 id="nlrecordtitle">紀錄</h2>${txs.length ? '<button type="button" class="linkbtn" id="nlflow">在流水中篩選 ›</button>' : ''}</div>
-    <div id="nlfilterbar" hidden style="margin:6px 0;display:flex;justify-content:space-between;gap:8px"><span class="hint" id="nlfiltertext"></span><button type="button" class="linkbtn" id="nlclear">清除篩選</button></div><div id="nlrecords">${txs.length ? `<div class="list" style="box-shadow:none;border:1px solid var(--line)">${txs.map((t, i, a) => txRow(t, { prev: a[i - 1], showDate: true })).join('')}</div>` : '<p class="hint">還沒有紀錄。</p>'}</div></div>
+    <div id="nlfilterbar" hidden style="margin:6px 0;display:flex;justify-content:space-between;gap:8px"><span class="hint" id="nlfiltertext"></span><button type="button" class="linkbtn" id="nlclear">清除篩選</button></div><div id="nlrecords">${txs.length ? `<div class="list" style="box-shadow:none;border:1px solid var(--line)">${txs.filter(t=>!isZeroSplit(t)).map((t, i, a) => txRow(t, { prev: a[i - 1], showDate: true })).join('')}</div>` : '<p class="hint">還沒有紀錄。</p>'}</div></div>
     <div class="two"><button class="btn ghost" id="nledit">改名／隱藏</button><button class="btn danger" id="nldel">刪除</button></div>
     <p class="hint" id="nldelhint" hidden style="margin:0">刪除後，${txs.length} 筆紀錄會變成沒有${N.label}，紀錄本身不會刪除。</p></div>`, root => {
     bindRows(root, txs);
@@ -2928,7 +2943,7 @@ async function viewPL() {
     <div class="card" id="trend"><div class="spinner">計算中…</div></div>`;
   bindReportHeader(P);
   const [rows, sells] = await Promise.all([
-    fetchAll(() => sb.from('transactions').select('kind,occurred_at,account_id,to_account_id,amount,category_id').eq('ledger_id', L)
+    fetchAll(() => sb.from('transactions').select('kind,occurred_at,account_id,to_account_id,amount,category_id,split_id').eq('ledger_id', L)
       .in('kind', ['expense', 'income']).gte('occurred_at', tStart.toISOString()).lt('occurred_at', tEnd.toISOString()).order('id')),
     fetchAll(() => sb.from('transactions').select('occurred_at,account_id,amount,to_amount').eq('ledger_id', L)
       .eq('trade_side', 'sell').gte('occurred_at', tStart.toISOString()).lt('occurred_at', tEnd.toISOString()).order('id')),
@@ -2938,7 +2953,7 @@ async function viewPL() {
   const miss = new Set(), X = (t, val = +t.amount) => { if (!ALL) return val; const r = fxT(t, val); if (r == null) { miss.add(acct(t.account_id)?.currency || 'TWD'); return 0; } return r; };
   const tw = id => ALL || (acct(id)?.currency || 'TWD') === cur;
   const inP = t => { const d = new Date(t.occurred_at); return d >= pStart && d < pEnd; };
-  const pAll = rows.filter(t => tw(t.account_id) && inP(t));
+  const pAll = rows.filter(t => !isZeroSplit(t) && tw(t.account_id) && inP(t));
   const pRows = pAll.filter(t => !isInvTx(t)), pInv = pAll.filter(isInvTx);
   const realized = sells.filter(t => tw(t.account_id) && inP(t)).reduce((s, t) => s + X(t, (t.to_amount ?? t.amount) - t.amount), 0);
   // 依第一層分類加總，保留子分類明細
@@ -2975,7 +2990,7 @@ async function viewPL() {
   const months = P.months;
   // 收支趨勢
   const agg = months.map(mm => { const n = addMonths(mm, 1), r = { e: 0, i: 0 }, w = t => { const d = new Date(t.occurred_at); return d >= mm && d < n; };
-    for (const t of rows) if (tw(t.account_id) && w(t) && !isInvTx(t)) r[t.kind === 'expense' ? 'e' : 'i'] += X(t);
+    for (const t of rows) if (!isZeroSplit(t) && tw(t.account_id) && w(t) && !isInvTx(t)) r[t.kind === 'expense' ? 'e' : 'i'] += X(t);
     return r; });
   const svg = barChart(months, mc, [{ vals: agg.map(a => a.e), color: 'var(--exp)', name: '支出' }, { vals: agg.map(a => a.i), color: 'var(--inc)', name: '收入' }]);
   $('#trend').innerHTML = `<div style="overflow-x:auto">${svg}</div><div class="extra"><span class="exp">■</span> 生活支出　<span class="inc">■</span> 生活收入</div>`;
