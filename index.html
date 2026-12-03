@@ -1409,7 +1409,7 @@ function journal(t) {
     default: return neg ? { dr: '餘額調整', cr: an, amount: abs, cur, sign: '−' } : { dr: an, cr: '餘額調整', amount: abs, cur, sign: abs ? '+' : '' };
   }
 }
-function txRow(t, { showDate = false, selectable = false, accountId = null, person = false, prev = null } = {}) {
+function txRow(t, { showDate = false, selectable = false, accountId = null, person = false, prev = null, projectShare = false } = {}) {
   const A = acct(t.account_id), B = acct(t.to_account_id), lt = loanType(t);
   const cp = t.counterparty_id ? S.cpMap.get(t.counterparty_id) : null;
   let title, cls, dot, amtHtml, plHtml = '', plainAmt = false, fxSide = null;
@@ -1455,7 +1455,8 @@ function txRow(t, { showDate = false, selectable = false, accountId = null, pers
     if (t.kind === 'balance_adjustment' && isDebt(A) && cp) { title = `記${isRec(A) ? '應收' : '應付'} · ${cp.name}`; cls = 'loan'; dot = isRec(A) ? '收' : '付'; }
   }
   if (t.split_id) title += ' · 分攤';
-  const sub = `借 ${J.dr}　貸 ${J.cr}`;
+  if (projectShare) { title = catLabel(t.category_id) || '未分類'; cls = t.kind === 'income' ? 'inc' : 'exp'; dot = title[0]; amount = +t.amount; sign = t.kind === 'income' ? '+' : '−'; if (amount < 0) sign = sign === '+' ? '−' : '+'; }
+  const sub = projectShare ? '專案份額' : `借 ${J.dr}　貸 ${J.cr}`;
   // 連到這檔投資的配息：錢記在入帳帳戶，這檔的餘額不變，但列表要顯示配息金額
   const linkedDiv = accountId != null && t.kind === 'income' && t.to_account_id === accountId && t.account_id !== accountId;
   if (linkedDiv) { amount = +t.amount; cur = acct(t.account_id)?.currency; sign = t.amount < 0 ? '−' : '+'; }
@@ -2795,7 +2796,7 @@ async function openNamed(k, id) {
     const A = acct(t.account_id), B = acct(t.to_account_id);
     if (t.split_id && t.kind === 'transfer' && isRec(B)) {
       const sib = txs.find(u => u.split_id === t.split_id && u.kind === 'expense');
-      oth.push({ sourceId: t.id, kind: 'expense', account_id: t.account_id, amount: +t.amount, category_id: sib?.category_id ?? null, occurred_at: t.occurred_at, cp: t.counterparty_id });
+      oth.push({ sourceId: t.id, kind: 'expense', account_id: t.account_id, amount: +t.amount, category_id: sib?.category_id ?? t.category_id ?? null, occurred_at: t.occurred_at, cp: t.counterparty_id });
     } else if (t.kind === 'expense' && isRec(A) && +t.amount < 0)   // 只記應收（沖掉我先前記的全額）：這部分是對方的花費
       oth.push({ sourceId: t.id, kind: 'expense', account_id: t.account_id, amount: -t.amount, category_id: t.category_id, occurred_at: t.occurred_at, cp: t.counterparty_id });
     else if (t.split_id && t.kind === 'expense' && isPay(A) && t.split_total != null && +t.split_total > +t.amount)
@@ -2818,6 +2819,7 @@ async function openNamed(k, id) {
   // 各自花費：我＝這個專案我的支出；其他人＝他們的分攤份額
   const ov = o => cur === 'ALL' ? pconv(o) : (acct(o.account_id)?.currency || 'TWD') === cur ? +o.amount : null;
   const ppl = new Map(); for (const o of oth) { const v = ov(o); if (v == null) continue; ppl.set(o.cp, (ppl.get(o.cp) || 0) + v); }
+  const personShares = new Map([...ppl.keys()].map(cp => [String(cp), catShare(oth.filter(o => o.cp === cp), 'expense', cur, pconv)]));
   const who = [['我', tw.e], ...[...ppl].sort((a, b) => b[1] - a[1]).map(([c, v]) => [S.cpMap.get(c)?.name || '其他人', v])].filter(([, v], i) => i === 0 || Math.abs(v) >= 0.005);
   const whoTot = who.reduce((a, [, v]) => a + v, 0);
   const whoHtml = !oth.length ? '' : `<div class="card" style="box-shadow:none;background:var(--bg)"><div class="sectionhead" style="margin-bottom:6px"><h2>全案花費</h2><span class="num" style="font-weight:700">${money(whoTot, mc)}</span></div>
@@ -2838,7 +2840,8 @@ async function openNamed(k, id) {
         <br><button type="button" class="linkbtn" id="nlfx">匯率怎麼算 ›</button>${miss.size ? `<br><span style="color:var(--loan)">${[...miss].join('、')} 沒有匯率，沒算進合計</span>` : ''}</div>` : ''}</div>
     ${whoHtml}
     ${shareE.length || shareI.length || shareA.length ? `<div><div class="sectionhead" style="margin-bottom:8px"><h2>分類佔比</h2><span class="hint">${cur === 'ALL' ? '全部幣別・約台幣' : cur + ' 帳戶'}</span></div>
-      ${[shareA.length, shareE.length, shareI.length].filter(Boolean).length > 1 ? `<div class="seg" role="group" style="margin-bottom:10px">${shareA.length ? '<button type="button" data-sk="all">全案支出</button>' : ''}${shareE.length ? `<button type="button" data-sk="expense">${shareA.length ? '我的支出' : '支出'}</button>` : ''}${shareI.length ? '<button type="button" data-sk="income">收入</button>' : ''}</div>` : ''}
+      ${shareA.length || [shareE.length, shareI.length].filter(Boolean).length > 1 ? `<div class="seg" role="group" style="margin-bottom:10px;flex-wrap:wrap">${shareA.length ? '<button type="button" data-sk="all">全案支出</button>' : ''}${shareE.length || shareA.length ? `<button type="button" data-sk="expense">${shareA.length ? '我的支出' : '支出'}</button>` : ''}${shareI.length ? '<button type="button" data-sk="income">收入</button>' : ''}</div>` : ''}
+      ${personShares.size ? `<div class="field" style="margin-bottom:10px"><label for="nlperson">依人物查看支出</label><select id="nlperson"><option value="">全部／我的支出／收入</option>${[...personShares.keys()].map(cp => `<option value="${esc(cp)}">${esc(S.cpMap.get(+cp)?.name || '其他人')} 支出</option>`).join('')}</select></div>` : ''}
       <div id="piebox"></div></div>` : ''}
     <div><div class="sectionhead" style="margin-bottom:6px"><h2 id="nlrecordtitle">紀錄</h2>${txs.length ? '<button type="button" class="linkbtn" id="nlflow">在流水中篩選 ›</button>' : ''}</div>
     <div id="nlfilterbar" hidden style="margin:6px 0;display:flex;justify-content:space-between;gap:8px"><span class="hint" id="nlfiltertext"></span><button type="button" class="linkbtn" id="nlclear">清除篩選</button></div><div id="nlrecords">${txs.length ? `<div class="list" style="box-shadow:none;border:1px solid var(--line)">${txs.map((t, i, a) => txRow(t, { prev: a[i - 1], showDate: true })).join('')}</div>` : '<p class="hint">還沒有紀錄。</p>'}</div></div>
@@ -2848,20 +2851,34 @@ async function openNamed(k, id) {
     const pb = $('#piebox', root);
     const cs = $('#nlcur', root); if (cs) cs.onchange = () => { S.nlCur = cs.value; openNamed(k, id); };
     const nf2 = $('#nlfx', root); if (nf2) nf2.onclick = () => openFx(() => openNamed(k, id), range);
-    let clearPie;
+    let clearPie, activeKind = 'all';
+    const original = new Map(txs.map(t => [t.id, t]));
+    const modeRows = () => (activeKind === 'all' ? [...txs.filter(t => t.kind === 'expense'), ...oth] : activeKind.startsWith('person:') ? oth.filter(t => String(t.cp) === activeKind.slice(7)) : txs.filter(t => t.kind === activeKind)).filter(t => ov(t) != null && +t.amount !== 0);
     const renderRecords = (rows, name) => {
-      const ids = rows == null ? null : new Set(rows.map(t => t.sourceId ?? t.id));
-      const filtered = ids == null ? txs : txs.filter(t => ids.has(t.id));
+      const filtered = (rows == null ? modeRows() : rows).filter(t => +t.amount !== 0).slice().sort((a,b) => new Date(b.occurred_at)-new Date(a.occurred_at));
       const box = $('#nlrecords', root);
-      $('#nlfilterbar', root).hidden = ids == null;
-      $('#nlfiltertext', root).textContent = ids == null ? '' : `${name}・${filtered.length} 筆原始紀錄`;
-      box.innerHTML = filtered.length ? `<div class="list" style="box-shadow:none;border:1px solid var(--line)">${filtered.map((t,i,a) => txRow(t,{prev:a[i-1],showDate:true})).join('')}</div>` : '<p class="hint">沒有符合的紀錄。</p>';
-      bindRows(box, filtered);
+      $('#nlfilterbar', root).hidden = rows == null;
+      $('#nlfiltertext', root).textContent = rows == null ? '' : `${name}・${filtered.length} 筆份額`;
+      $('#nlrecordtitle', root).textContent = '紀錄・' + (activeKind.startsWith('person:') ? (S.cpMap.get(+activeKind.slice(7))?.name || '其他人') : activeKind === 'all' ? '全案支出' : activeKind === 'income' ? '收入' : '我的支出');
+      box.innerHTML = filtered.length ? `<div class="list" style="box-shadow:none;border:1px solid var(--line)">${filtered.map((t,i,a) => {
+        const src = original.get(t.sourceId ?? t.id) || t;
+        const who = t.sourceId != null ? S.cpMap.get(t.cp)?.name || '其他人' : '我';
+        const display = {...src, ...t, id:src.id, kind:t.kind, counterparty_id:null, to_account_id:null, trade_side:null, memo:[who + '負擔',src.memo].filter(Boolean).join('・')};
+        return txRow(display,{prev:a[i-1],showDate:true, projectShare:true});
+      }).join('')}</div>` : '<p class="hint">沒有符合的紀錄。</p>';
+      bindRows(box, txs);
     };
     $('#nlclear', root).onclick = () => clearPie?.();
-    const drawPie = kind => { const list = kind === 'income' ? shareI : kind === 'all' ? shareA : shareE, lb = kind === 'income' ? '收入' : kind === 'all' ? '全案支出' : shareA.length ? '我的支出' : '支出'; pb.innerHTML = pieHtml(list, lb, cur); clearPie = bindPie(pb, list, lb, cur, renderRecords); renderRecords(null);
-      $$('[data-sk]', root).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.sk === kind))); };
-    if (pb) { drawPie(shareA.length ? 'all' : shareE.length ? 'expense' : 'income'); $$('[data-sk]', root).forEach(b => b.onclick = () => drawPie(b.dataset.sk)); }
+    const drawPie = kind => {
+      activeKind = kind;
+      const cp = kind.startsWith('person:') ? kind.slice(7) : null;
+      const list = cp != null ? personShares.get(cp) || [] : kind === 'income' ? shareI : kind === 'all' ? shareA : shareE;
+      const lb = cp != null ? (S.cpMap.get(+cp)?.name || '其他人') + '支出' : kind === 'income' ? '收入' : kind === 'all' ? '全案支出' : '我的支出';
+      pb.innerHTML = pieHtml(list, lb, cur); clearPie = list.length ? bindPie(pb, list, lb, cur, renderRecords) : null; renderRecords(null);
+      $$('[data-sk]', root).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.sk === kind)));
+      const ps = $('#nlperson', root); if (ps) ps.value = cp ?? '';
+    };
+    if (pb) { drawPie(shareA.length ? 'all' : shareE.length ? 'expense' : 'income'); $$('[data-sk]', root).forEach(b => b.onclick = () => drawPie(b.dataset.sk)); const ps = $('#nlperson', root); if(ps) ps.onchange = () => drawPie(ps.value ? 'person:' + ps.value : shareA.length ? 'all' : 'expense'); }
     const fl = $('#nlflow', root); if (fl) fl.onclick = () => { S.ft = [{ t: k, id }]; LS.set('flowTags', S.ft); S.q = ''; S.fm = 'range'; S.fr = { pre: 'all' }; go('flow'); };
     $('#nledit', root).onclick = () => editNamed(k, id);
     $('#nldel', root).onclick = async () => {
@@ -3432,7 +3449,7 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
     if (!isFinite(mine) || mine < 0 || mine > total) { el.textContent = '我負擔的金額要介於 0 和帳單金額之間。'; return; }
     el.innerHTML = st.splitPayer === 'me'
       ? `會記成：支出 <strong class="num">${money(mine)}</strong>（我的份額）＋ 借出給 ${esc(cpName)} <strong class="num">${money(other)}</strong>，都從付款帳戶扣。`
-      : `會記成：支出 <strong class="num">${money(mine)}</strong>，由 ${esc(cpName)} 代付（記到應付款項）。${esc(cpName)} 的份額 ${money(other)} 不用記。`;
+      : `會記成：支出 <strong class="num">${money(mine)}</strong>，由 ${esc(cpName)} 代付（記到應付款項）。${esc(cpName)} 的份額 ${money(other)} 計入專案全案支出，不計入我的支出。`;
   };
   // 設為定期：支出、收入、轉帳、投資買進（分攤、借貸、分錄、賣出、當沖不支援）
   const recOK = () => ['expense', 'income', 'transfer'].includes(st.mode) && !st.split || (st.mode === 'invest' && st.side === 'buy');
@@ -3739,10 +3756,10 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
             const recv = await debtFor('receivable', A.currency);
             const fxPart = v => S.fxReady ? (fxOK && total > 0 ? { fx_currency: st.fxCur, fx_amount: Math.round(fxA * v / total * 100) / 100 } : { fx_currency: null, fx_amount: null }) : {};
             if (mine > 0) rows.push({ ...base, ...fxPart(mine), kind: 'expense', account_id: A.id, to_account_id: null, to_amount: null, amount: mine, category_id: +st.cat, counterparty_id: null, memo: row.memo, split_total: total });
-            if (other > 0) rows.push({ ...base, ...fxPart(other), kind: 'transfer', account_id: A.id, to_account_id: recv, amount: other, to_amount: other, category_id: null, counterparty_id: cp, memo: ((st.memo2Touched ? st.memo2 : st.memo) || '').trim() || `${cname} 分攤`, split_total: mine > 0 ? null : total });
+            if (other > 0) rows.push({ ...base, ...fxPart(other), kind: 'transfer', account_id: A.id, to_account_id: recv, amount: other, to_amount: other, category_id: +st.cat, counterparty_id: cp, memo: ((st.memo2Touched ? st.memo2 : st.memo) || '').trim() || `${cname} 分攤`, split_total: mine > 0 ? null : total });
           } else {
             const pay = defaultDebt('payable', 'TWD'); if (!pay) return err('帳本裡還沒有應付款項帳戶，請先到帳戶頁新增。');
-            if (!(mine > 0)) return err('對方先付、我也沒有份額的話，就不用記這筆。');
+            // 零份額只記專案花費，不增加個人應付金額。
             rows.push({ ...base, kind: 'expense', account_id: pay, to_account_id: null, to_amount: null, amount: mine, category_id: +st.cat, counterparty_id: cp, memo: row.memo, split_total: total });
           }
           // 先寫入新的，成功後才刪舊的：中途失敗頂多多一份，不會整筆消失
@@ -3858,7 +3875,7 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
       const ref = exp || loan, payerThem = !!exp && isPay(acct(exp.account_id));
       const mine = exp ? +exp.amount : 0, total = +(ref.split_total ?? (mine + (loan ? +loan.amount : 0)));
       const lts2 = toLocalInput(new Date(ref.occurred_at));
-      Object.assign(st, { mode: 'expense', split: true, splitPayer: payerThem ? 'them' : 'me', amount: String(total), cat: exp?.category_id ?? st.cat,
+      Object.assign(st, { mode: 'expense', split: true, splitPayer: payerThem ? 'them' : 'me', amount: String(total), cat: exp?.category_id ?? loan?.category_id ?? st.cat,
         acc: payerThem ? st.acc : (exp || loan).account_id, splitCp: (payerThem ? exp.counterparty_id : loan?.counterparty_id) ?? null,
         splitShare: Math.abs(mine * 2 - total) < 0.01 ? 'half' : 'custom', mine: String(mine), memo: exp?.memo || (loan && !exp ? loan.memo : '') || '',
         memo2: loan?.memo || '', memo2Touched: !!loan });
