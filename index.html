@@ -228,6 +228,7 @@ body.sorting{user-select:none;-webkit-user-select:none;cursor:grabbing}
 .pielg .pp{font-family:var(--f-num);font-weight:700;min-width:3.4em;text-align:right}
 .pielg .pa{font-family:var(--f-num);color:var(--muted);font-size:13px;min-width:5.5em;text-align:right}
 .pielg .kids{padding:0 6px 6px 26px;font-size:13px;color:var(--muted)}
+.pielg .kids .piekid{display:flex;justify-content:space-between;gap:8px;width:100%;font-size:13px;color:var(--muted);padding:5px 4px}
 .pielg .kids div{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
 /* 清單左側日期欄 */
 .dcol{flex:none;width:68px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.15;border-right:1px solid var(--line);margin-right:2px;padding-right:8px;align-self:stretch}
@@ -2740,11 +2741,11 @@ function catShare(txs, kind, cur = 'TWD', conv = fxT) {
   for (const t of txs) { if (t.kind !== kind || (cur !== 'ALL' && (acct(t.account_id)?.currency || 'TWD') !== cur)) continue;
     const v = cur === 'ALL' ? conv(t) : +t.amount; if (v == null) continue;
     const c = S.catMap.get(t.category_id), p = c?.parent_id ? S.catMap.get(c.parent_id) : c, n = p?.name || '未分類';
-    const e = top.get(n) || { name: n, sum: 0, kids: new Map() }; e.sum += v;
-    if (c?.parent_id) e.kids.set(c.name, (e.kids.get(c.name) || 0) + v);
+    const e = top.get(n) || { name: n, sum: 0, kids: new Map(), rows: [], kidRows: new Map() }; e.sum += v; e.rows.push(t);
+    if (c?.parent_id) { e.kids.set(c.name, (e.kids.get(c.name) || 0) + v); if (!e.kidRows.has(c.name)) e.kidRows.set(c.name, []); e.kidRows.get(c.name).push(t); }
     top.set(n, e); }
   let list = [...top.values()].filter(x => x.sum > 0).sort((a, b) => b.sum - a.sum);
-  if (list.length > 6) { const rest = list.slice(5); list = [...list.slice(0, 5), { name: '其他', sum: rest.reduce((a, x) => a + x.sum, 0), kids: new Map(rest.map(x => [x.name, x.sum])) }]; }
+  if (list.length > 6) { const rest = list.slice(5); list = [...list.slice(0, 5), { name: '其他', sum: rest.reduce((a, x) => a + x.sum, 0), kids: new Map(rest.map(x => [x.name, x.sum])), rows: rest.flatMap(x => x.rows), kidRows: new Map(rest.map(x => [x.name, x.rows])) }]; }
   return list;
 }
 function pieHtml(list, label, cur = 'TWD') {
@@ -2758,17 +2759,28 @@ function pieHtml(list, label, cur = 'TWD') {
   return `<div class="pie" data-tot="${tot}"><svg viewBox="0 0 160 160" role="img" aria-label="${esc(label)}分類佔比">${segs}
       <text class="pc" x="80" y="80" text-anchor="middle">${money(tot, cur)}</text><text class="pl" x="80" y="98" text-anchor="middle">${esc(label)}合計</text></svg>
     <div class="pielg">${list.map((x, i) => `<button type="button" data-i="${i}" aria-expanded="false"><i style="background:var(--s${i + 1})"></i><span>${esc(x.name)}${x.kids.size ? ' <small class="muted">›</small>' : ''}</span><span class="pp">${pct(x.sum)}</span><span class="pa">${money(x.sum, cur)}</span></button>
-      ${x.kids.size ? `<div class="kids" data-k="${i}" hidden>${[...x.kids].sort((a, b) => b[1] - a[1]).map(([n, v]) => `<div><span>${esc(n)}</span><span class="num">${(v / x.sum * 100).toFixed(0)}%・${money(v, cur)}</span></div>`).join('')}</div>` : ''}`).join('')}</div></div>`;
+      ${x.kids.size ? `<div class="kids" data-k="${i}" hidden>${[...x.kids].sort((a, b) => b[1] - a[1]).map(([n, v], j) => `<button type="button" class="piekid" data-child="${j}" aria-pressed="false"><span>${esc(n)}</span><span class="num">${(v / x.sum * 100).toFixed(0)}%・${money(v, cur)}</span></button>`).join('')}</div>` : ''}`).join('')}</div></div>`;
 }
-function bindPie(box, list, label, cur = 'TWD') {
+function bindPie(box, list, label, cur = 'TWD', onFilter = () => {}) {
   if (cur === 'ALL') cur = 'TWD';
   const tot = list.reduce((a, x) => a + x.sum, 0), pc = $('.pc', box), pl = $('.pl', box);
+  let selected = null, child = null;
   const hl = i => { $$('[data-i]', box).forEach(el => el.classList.toggle('on', i != null && +el.dataset.i === i));
     if (i == null) { pc.textContent = money(tot, cur); pl.textContent = label + '合計'; }
     else { pc.textContent = (list[i].sum / tot * 100).toFixed(list[i].sum / tot < 0.1 ? 1 : 0) + '%'; pl.textContent = list[i].name; } };
-  $$('[data-i]', box).forEach(el => { el.addEventListener('mouseenter', () => hl(+el.dataset.i)); el.addEventListener('mouseleave', () => hl(null)); });
-  $$('.pielg button', box).forEach(b => b.onclick = () => { const k = $(`.kids[data-k="${b.dataset.i}"]`, box); hl(+b.dataset.i); if (!k) return; k.hidden = !k.hidden; b.setAttribute('aria-expanded', String(!k.hidden)); });
-  $$('circle.seg', box).forEach(c => c.onclick = () => hl(+c.dataset.i));
+  const update = () => {
+    hl(selected);
+    $$('.kids', box).forEach(k => { k.hidden = +k.dataset.k !== selected; });
+    $$('.pielg button[data-i]', box).forEach(b => b.setAttribute('aria-expanded', String(+b.dataset.i === selected && !!list[selected]?.kids.size)));
+    $$('.piekid', box).forEach(b => { const active = +b.closest('.kids').dataset.k === selected && +b.dataset.child === child; b.classList.toggle('on', active); b.setAttribute('aria-pressed', String(active)); });
+    if (selected == null) return onFilter(null);
+    const x = list[selected], n = child == null ? null : [...x.kids].sort((a,b) => b[1]-a[1])[child][0];
+    onFilter(n == null ? x.rows : x.kidRows.get(n), n == null ? x.name : x.name + ' / ' + n);
+  };
+  $$('[data-i]', box).forEach(el => { el.addEventListener('mouseenter', () => hl(+el.dataset.i)); el.addEventListener('mouseleave', () => hl(selected));
+    el.onclick = () => { const i = +el.dataset.i; selected = selected === i && child == null ? null : i; child = null; update(); }; });
+  $$('.piekid', box).forEach(b => b.onclick = () => { const i = +b.dataset.child; child = child === i ? null : i; update(); });
+  return () => { selected = child = null; update(); };
 }
 async function openNamed(k, id) {
   const N = NL[k], x = S.nlMap[k].get(id); if (!x) return manageNamed(k);
@@ -2783,11 +2795,11 @@ async function openNamed(k, id) {
     const A = acct(t.account_id), B = acct(t.to_account_id);
     if (t.split_id && t.kind === 'transfer' && isRec(B)) {
       const sib = txs.find(u => u.split_id === t.split_id && u.kind === 'expense');
-      oth.push({ kind: 'expense', account_id: t.account_id, amount: +t.amount, category_id: sib?.category_id ?? null, occurred_at: t.occurred_at, cp: t.counterparty_id });
+      oth.push({ sourceId: t.id, kind: 'expense', account_id: t.account_id, amount: +t.amount, category_id: sib?.category_id ?? null, occurred_at: t.occurred_at, cp: t.counterparty_id });
     } else if (t.kind === 'expense' && isRec(A) && +t.amount < 0)   // 只記應收（沖掉我先前記的全額）：這部分是對方的花費
-      oth.push({ kind: 'expense', account_id: t.account_id, amount: -t.amount, category_id: t.category_id, occurred_at: t.occurred_at, cp: t.counterparty_id });
+      oth.push({ sourceId: t.id, kind: 'expense', account_id: t.account_id, amount: -t.amount, category_id: t.category_id, occurred_at: t.occurred_at, cp: t.counterparty_id });
     else if (t.split_id && t.kind === 'expense' && isPay(A) && t.split_total != null && +t.split_total > +t.amount)
-      oth.push({ kind: 'expense', account_id: t.account_id, amount: +t.split_total - +t.amount, category_id: t.category_id, occurred_at: t.occurred_at, cp: t.counterparty_id });
+      oth.push({ sourceId: t.id, kind: 'expense', account_id: t.account_id, amount: +t.split_total - +t.amount, category_id: t.category_id, occurred_at: t.occurred_at, cp: t.counterparty_id });
   }
   const by = projSum(txs);
   for (const o of oth) { const c = acct(o.account_id)?.currency || 'TWD'; by[c] ??= { e: 0, i: 0 }; }
@@ -2828,15 +2840,26 @@ async function openNamed(k, id) {
     ${shareE.length || shareI.length || shareA.length ? `<div><div class="sectionhead" style="margin-bottom:8px"><h2>分類佔比</h2><span class="hint">${cur === 'ALL' ? '全部幣別・約台幣' : cur + ' 帳戶'}</span></div>
       ${[shareA.length, shareE.length, shareI.length].filter(Boolean).length > 1 ? `<div class="seg" role="group" style="margin-bottom:10px">${shareA.length ? '<button type="button" data-sk="all">全案支出</button>' : ''}${shareE.length ? `<button type="button" data-sk="expense">${shareA.length ? '我的支出' : '支出'}</button>` : ''}${shareI.length ? '<button type="button" data-sk="income">收入</button>' : ''}</div>` : ''}
       <div id="piebox"></div></div>` : ''}
-    <div><div class="sectionhead" style="margin-bottom:6px"><h2>紀錄</h2>${txs.length ? '<button type="button" class="linkbtn" id="nlflow">在流水中篩選 ›</button>' : ''}</div>
-    ${txs.length ? `<div class="list" style="box-shadow:none;border:1px solid var(--line)">${txs.map((t, i, a) => txRow(t, { prev: a[i - 1], showDate: true })).join('')}</div>` : '<p class="hint">還沒有紀錄。</p>'}</div>
+    <div><div class="sectionhead" style="margin-bottom:6px"><h2 id="nlrecordtitle">紀錄</h2>${txs.length ? '<button type="button" class="linkbtn" id="nlflow">在流水中篩選 ›</button>' : ''}</div>
+    <div id="nlfilterbar" hidden style="margin:6px 0;display:flex;justify-content:space-between;gap:8px"><span class="hint" id="nlfiltertext"></span><button type="button" class="linkbtn" id="nlclear">清除篩選</button></div><div id="nlrecords">${txs.length ? `<div class="list" style="box-shadow:none;border:1px solid var(--line)">${txs.map((t, i, a) => txRow(t, { prev: a[i - 1], showDate: true })).join('')}</div>` : '<p class="hint">還沒有紀錄。</p>'}</div></div>
     <div class="two"><button class="btn ghost" id="nledit">改名／隱藏</button><button class="btn danger" id="nldel">刪除</button></div>
     <p class="hint" id="nldelhint" hidden style="margin:0">刪除後，${txs.length} 筆紀錄會變成沒有${N.label}，紀錄本身不會刪除。</p></div>`, root => {
     bindRows(root, txs);
     const pb = $('#piebox', root);
     const cs = $('#nlcur', root); if (cs) cs.onchange = () => { S.nlCur = cs.value; openNamed(k, id); };
     const nf2 = $('#nlfx', root); if (nf2) nf2.onclick = () => openFx(() => openNamed(k, id), range);
-    const drawPie = kind => { const list = kind === 'income' ? shareI : kind === 'all' ? shareA : shareE, lb = kind === 'income' ? '收入' : kind === 'all' ? '全案支出' : shareA.length ? '我的支出' : '支出'; pb.innerHTML = pieHtml(list, lb, cur); bindPie(pb, list, lb, cur);
+    let clearPie;
+    const renderRecords = (rows, name) => {
+      const ids = rows == null ? null : new Set(rows.map(t => t.sourceId ?? t.id));
+      const filtered = ids == null ? txs : txs.filter(t => ids.has(t.id));
+      const box = $('#nlrecords', root);
+      $('#nlfilterbar', root).hidden = ids == null;
+      $('#nlfiltertext', root).textContent = ids == null ? '' : `${name}・${filtered.length} 筆原始紀錄`;
+      box.innerHTML = filtered.length ? `<div class="list" style="box-shadow:none;border:1px solid var(--line)">${filtered.map((t,i,a) => txRow(t,{prev:a[i-1],showDate:true})).join('')}</div>` : '<p class="hint">沒有符合的紀錄。</p>';
+      bindRows(box, filtered);
+    };
+    $('#nlclear', root).onclick = () => clearPie?.();
+    const drawPie = kind => { const list = kind === 'income' ? shareI : kind === 'all' ? shareA : shareE, lb = kind === 'income' ? '收入' : kind === 'all' ? '全案支出' : shareA.length ? '我的支出' : '支出'; pb.innerHTML = pieHtml(list, lb, cur); clearPie = bindPie(pb, list, lb, cur, renderRecords); renderRecords(null);
       $$('[data-sk]', root).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.sk === kind))); };
     if (pb) { drawPie(shareA.length ? 'all' : shareE.length ? 'expense' : 'income'); $$('[data-sk]', root).forEach(b => b.onclick = () => drawPie(b.dataset.sk)); }
     const fl = $('#nlflow', root); if (fl) fl.onclick = () => { S.ft = [{ t: k, id }]; LS.set('flowTags', S.ft); S.q = ''; S.fm = 'range'; S.fr = { pre: 'all' }; go('flow'); };
