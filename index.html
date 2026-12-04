@@ -461,6 +461,11 @@ nav.tabs button[aria-current="page"]{color:var(--accent)}
   .ledgergrid{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 :root[data-theme="light"] .num{font-weight:600}
+
+/* 批次選取：透明區域不攔截點擊，依工具列實際高度保留捲動空間 */
+.selbar{pointer-events:none}
+.selbar > div{pointer-events:auto;min-width:0;box-sizing:border-box}
+#app:has(> .selbar:not([hidden])) > main{padding-bottom:calc(var(--selbar-height, 120px) + 16px)}
 </style>
 </head>
 <body>
@@ -1000,6 +1005,15 @@ function renderShell() {
   $('#fab').onclick = () => openForm({ mode: S.view === 'loans' ? 'loan' : S.view === 'invest' ? 'invest' : 'expense' });
   $('#me').onclick = openMe;
   $('#ledgerChip').onclick = openLedgers;
+  // 工具列換行、旋轉螢幕或按鈕顯隱時，同步更新底部留白。
+  if (typeof ResizeObserver !== 'undefined') {
+    if (renderShell.selbarObserver) renderShell.selbarObserver.disconnect();
+    const bar = $('#selbar');
+    renderShell.selbarObserver = new ResizeObserver(() => {
+      if (!bar.hidden) $('#app').style.setProperty('--selbar-height', `${Math.ceil(bar.getBoundingClientRect().height)}px`);
+    });
+    renderShell.selbarObserver.observe(bar);
+  }
   $('#selclear').onclick = () => { S.sel.clear(); $$('#view input[data-sel]').forEach(c => c.checked = false); updateSelbar(); };
   $('#selassign').onclick = () => pickPerson([...S.sel]);
   $('#selcat').onclick = () => batchCat([...S.sel]);
