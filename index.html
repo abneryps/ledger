@@ -152,6 +152,10 @@ nav.tabs button.deskonly{display:none}
 .row .amt small.inc{color:var(--inc)} .row .amt small.exp{color:var(--exp)}
 .row input[type=checkbox]{width:20px;height:20px;flex:none;accent-color:var(--accent)}
 .sectionhead{display:flex;justify-content:space-between;align-items:baseline;padding:4px 4px 0}
+.acct-group-head{gap:12px;align-items:flex-start}
+.acct-group-head h2{flex:none;white-space:nowrap}
+.acct-currency-totals{display:flex;flex:1;min-width:0;flex-wrap:wrap;justify-content:flex-start;gap:4px 8px}
+.acct-currency-totals span{white-space:nowrap}
 .sectionhead h2{font-size:14px;margin:0;color:var(--muted);font-weight:500;letter-spacing:.06em}
 .empty{padding:28px 16px;text-align:center;color:var(--muted)}
 .chip{display:inline-block;font-size:11.5px;padding:1px 8px;border-radius:99px;background:var(--accent-soft);color:var(--accent);font-weight:500}
@@ -474,12 +478,22 @@ nav.tabs button[aria-current="page"]{color:var(--accent)}
 <div id="sheet" hidden><div class="panel" role="dialog" aria-modal="true" id="sheetBody"></div></div>
 <div id="toast" hidden role="status"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+
 <script>
 const SB_URL = 'https://qsfjxgequdpuvuaxeihr.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFzZmp4Z2VxdWRwdXZ1YXhlaWhyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTE2NDE2NTksImV4cCI6MjEwNzIxNzY1OX0._uFOLlnuFrrADAKtw48vkTp3dx6zf5Gz4TuZ1WAhui8';
-const real = window.supabase ? supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }) : null;
-let sb = real, DEMO = false;
+let real = null, sb = null, DEMO = false;
+function loadSupabase() {
+  return new Promise(resolve => {
+    if (window.supabase) return resolve(true);
+    const script = document.createElement('script');
+    const timer = setTimeout(() => { script.remove(); resolve(false); }, 4500);
+    script.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js';
+    script.onload = () => { clearTimeout(timer); resolve(!!window.supabase); };
+    script.onerror = () => { clearTimeout(timer); resolve(false); };
+    document.head.appendChild(script);
+  });
+}
 
 /*DEMO-START — 預覽模式：連不到資料庫時，用記憶體裡的範例資料模擬 Supabase（資料全是假的，不會寫回資料庫） */
 function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
@@ -1026,8 +1040,8 @@ function renderShell() {
 function go(v) {
   S.view = v; LS.set('view', v); S.sel.clear(); updateSelbar(); if (SH.open) closeAllSheets();
   $$('nav.tabs [data-v]').forEach(b => b.setAttribute('aria-current', (b.dataset.v === v || (v === 'loans' && b.dataset.v === 'accts')) ? 'page' : 'false'));
-  $('#title').textContent = TITLES[v];
-  $('#back').hidden = v !== 'loans'; $('#logo').hidden = v === 'loans';
+  $('#title').textContent = v === 'loans' ? TITLES.accts : TITLES[v];
+  $('#back').hidden = true; $('#logo').hidden = false;
   window.scrollTo(0, 0);
   return refresh();
 }
@@ -1998,6 +2012,12 @@ async function saveOrder(table, ids) {
   await loadRef(); toast('已更新順序', 1400);
 }
 const zhSort = (list, key) => list.slice().sort((a, b) => String(key(a)).localeCompare(String(key(b)), 'zh-Hant', { numeric: true }));
+function accountTabs(active) {
+  return `<div class="seg" role="group" aria-label="帳戶分頁">${[['accts','資金帳戶'],['loans','借貸往來']].map(([key,label]) => `<button type="button" data-account-tab="${key}" aria-pressed="${active === key}">${label}</button>`).join('')}</div>`;
+}
+function bindAccountTabs(root) {
+  $$('[data-account-tab]', root).forEach(b => b.onclick = () => { if (S.view !== b.dataset.accountTab) go(b.dataset.accountTab); });
+}
 async function viewAccts() {
   const v = $('#view');
   const net = {};
@@ -2006,20 +2026,20 @@ async function viewAccts() {
     const list = groupAccts(types, a => !a.hidden && (S.showZero || Math.abs(S.bal.get(a.id) || 0) >= 0.005));
     if (!list.length) return '';
     const sub = {}; list.forEach(a => sub[a.currency] = (sub[a.currency] || 0) + (S.bal.get(a.id) || 0));
-    return `<div class="sectionhead"><h2>${name}</h2><span class="num muted">${Object.entries(sub).map(([c, x]) => money(x, c)).join(' · ')}</span></div>
+    return `<div class="sectionhead acct-group-head"><h2>${name}</h2><div class="num muted acct-currency-totals">${Object.entries(sub).map(([c, x], i, all) => `<span>${money(x, c)}${i < all.length - 1 ? ' ·' : ''}</span>`).join('')}</div></div>
       <div class="list">${list.map(a => { const b = S.bal.get(a.id) || 0;
         return `<button class="row" data-acct="${a.id}"><span class="main"><span class="t">${esc(a.name)}</span>${a.currency !== 'TWD' ? `<span class="s">${a.currency}</span>` : ''}</span><span class="amt num ${b < 0 ? 'exp' : ''}">${money(b, a.currency)}</span></button>`; }).join('')}</div>`;
   }).join('');
   v.innerHTML = `
+    ${accountTabs('accts')}
     <div class="card netcard"><img class="peek" src="img/empty-invest.webp" alt="" width="140" height="140"><div class="body"><small>淨資產（台幣・投資以成本計）</small><div class="num bigtotal">${money(net.TWD || 0)}</div>
       ${Object.entries(net).filter(([c]) => c !== 'TWD').length ? `<div class="extra">外幣：${Object.entries(net).filter(([c]) => c !== 'TWD').map(([c, x]) => money(x, c)).join('，')}</div></div>` : ''}</div>
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
       <label class="toggle" style="flex:1"><input type="checkbox" id="zero" ${S.showZero ? 'checked' : ''}> 顯示餘額為 0 的帳戶</label>
       <button class="btn small ghost" id="addAcct">＋ 新增帳戶</button><button class="btn small ghost" id="recAcct">盤點</button><button class="btn small ghost" id="mgAcct">排序與隱藏</button></div>
-    ${html}
-    <div class="list"><button class="row" id="toLoans"><span class="dot loan">人</span><span class="main"><span class="t">借貸對象</span><span class="s">按人查看應收、應付款項</span></span><span class="amt muted">›</span></button></div>`;
+    ${html}`;
+  bindAccountTabs(v);
   $('#zero').onchange = e => { S.showZero = e.target.checked; LS.set('showZero', S.showZero); viewAccts(); };
-  $('#toLoans').onclick = () => go('loans');
   $('#addAcct').onclick = () => editAccount(null);
   $('#recAcct').onclick = () => reconcile();
   $('#mgAcct').onclick = () => manageAccounts();
@@ -2450,6 +2470,7 @@ async function viewLoans() {
     <span class="main"><span class="t">${esc(c.name)}</span><span class="s">${nz.length ? nz.map(([, b]) => b > 0 ? '欠我' : '我欠').join('、') : '已結清'}</span></span>
     <span class="amt">${nz.length ? nz.map(([cur, b]) => `<span class="num ${b > 0 ? 'inc' : 'exp'}" style="display:block">${money(Math.abs(b), cur)}</span>`).join('') : '<span class="muted">—</span>'}</span></button>`;
   v.innerHTML = `
+    ${accountTabs('loans')}
     <div class="card"><div class="summary" style="grid-template-columns:1fr 1fr">
       <div><small>別人欠我</small><span class="num inc bigtotal">${money(owedMe)}</span></div>
       <div><small>我欠別人</small><span class="num exp bigtotal">${money(Math.abs(iOwe))}</span></div></div>
@@ -2459,6 +2480,7 @@ async function viewLoans() {
     ${open.length ? `<div class="list">${open.map(personRow).join('')}</div>` : '<div class="card empty">目前沒有未結清的借貸。</div>'}
     <div id="unassigned"></div>
     ${settled.length ? `<details><summary class="muted" style="padding:4px;cursor:pointer">已結清（${settled.length}）</summary><div class="list" style="margin-top:8px">${settled.map(personRow).join('')}</div></details>` : ''}`;
+  bindAccountTabs(v);
   $$('[data-loan]', v).forEach(b => b.onclick = () => openForm({ mode: 'loan', loanType: b.dataset.loan }));
   $$('[data-cp]', v).forEach(b => b.onclick = () => openPerson(+b.dataset.cp));
   $('#addcp').onclick = () => editPerson(null);
@@ -2468,8 +2490,9 @@ async function viewLoans() {
   const r = await visibleLedger(sb.from('transactions').select(TX_COLS, { count: 'exact' }).eq('ledger_id', S.ledger.id)).is('counterparty_id', null)
     .or(`account_id.in.(${debtIds}),to_account_id.in.(${debtIds})`).order('occurred_at', { ascending: false }).limit(300);
   if (r.error) throw r.error;
-  if (!r.data.length) return;
+  if (S.view !== 'loans' || !r.data.length) return;
   const box = $('#unassigned');
+  if (!box) return;
   box.style.cssText = 'display:flex;flex-direction:column;gap:8px';
   box.innerHTML = `<div class="sectionhead"><h2>尚未指定對象（${r.count}）</h2></div>
     <p class="hint" style="margin:0 4px">這些是匯入時沒有記到「借給誰」的紀錄。勾選後按「指定對象」，就會算進那個人的帳。</p>
@@ -4006,12 +4029,20 @@ async function onSession(session) {
 (async function boot() {
   if (location.hash === '#demo') return startDemo(false);
   if (location.hash === '#demo-empty') return startDemo(true);
+  try {
+    if (await loadSupabase()) {
+      real = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+      sb = real;
+    }
+  } catch (_) { real = null; sb = null; }
   OFFLINE = !(await reachable());
   if (OFFLINE) return renderLogin();
   real.auth.onAuthStateChange((_ev, session) => { if (!DEMO) setTimeout(() => onSession(session), 0); });
-  const { data } = await real.auth.getSession();
-  if (!DEMO) onSession(data.session);
-})();
+  try {
+    const { data } = await Promise.race([real.auth.getSession(), new Promise((_, reject) => setTimeout(() => reject(new Error('登入連線逾時')), 6000))]);
+    if (!DEMO) onSession(data.session);
+  } catch (_) { if (!DEMO && !S.user) { OFFLINE = true; renderLogin(); } }
+})().catch(e => { OFFLINE = true; renderLogin('in', e.message || String(e)); });
 </script>
 </body>
 </html>
