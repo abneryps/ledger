@@ -304,7 +304,11 @@ body.sorting{user-select:none;-webkit-user-select:none;cursor:grabbing}
 #sheet .panel{background:var(--surface);width:100%;max-width:640px;max-height:92%;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;border-radius:18px 18px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom,0px));transform:translateY(24px);transition:transform .2s}
 #sheet.open .panel{transform:none}
 .sheethead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
-.sheethead h2{font-size:18px;margin:0}
+.sheethead h2{font-size:18px;margin:0;min-width:0;overflow-wrap:anywhere}
+.project-head-actions{display:flex;align-items:center;gap:8px;flex-shrink:0;margin-left:auto}
+.project-head-actions .iconbtn{flex-shrink:0}
+.project-export{color:var(--text);cursor:pointer}
+.project-export:disabled{opacity:.45;cursor:wait}
 .form{display:flex;flex-direction:column;gap:12px}
 .field{display:flex;flex-direction:column;gap:4px}
 .field label{font-size:12.5px;color:var(--muted);letter-spacing:.04em}
@@ -2967,7 +2971,7 @@ function bindPie(box, list, label, cur = 'TWD', onFilter = () => {}) {
 async function openNamed(k, id) {
   const N = NL[k], x = S.nlMap[k].get(id); if (!x) return manageNamed(k);
   const pg = { key: `nl:${k}:${id}`, reopen: () => openNamed(k, id) };
-  const head = `<div class="sheethead"><h2>${esc(x.name)}</h2>${k === 'proj' ? '<button class="linkbtn" id="nlexport">匯出 Excel</button>' : ''}<button class="iconbtn" data-close aria-label="關閉">✕</button></div>`;
+  const head = `<div class="sheethead"><h2>${esc(x.name)}</h2><div class="project-head-actions">${k === 'proj' ? '<button type="button" class="iconbtn project-export" id="nlexport" aria-label="匯出 Excel" title="匯出 Excel"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg></button>' : ''}<button class="iconbtn" data-close aria-label="關閉">✕</button></div></div>`;
   openSheet(head + '<div class="spinner">載入中…</div>', null, pg);
   const txs = await fetchAll(() => sb.from('transactions').select(TX_COLS).eq('ledger_id', S.ledger.id).eq(N.col, id).order('occurred_at', { ascending: false }).order('id', { ascending: false }));
   // 其他人的份額：我先付的分攤（轉到應收、有對象）＋對方先付的分攤（帳單總額 − 我的份額），分類沿用同一組分攤的支出
