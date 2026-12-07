@@ -1121,7 +1121,7 @@ function openMe() {
         ['mRecur', 'repeat', '定期紀錄', '房租、薪水、定期定額，到期提醒你確認'],
         ['mMemos', 'chat', '常用摘要', '每個分類常用的備註，記帳時一點就帶入']])}
       ${setGroup('資料', [
-        ['mExport', 'download', '匯出紀錄（CSV）', '選擇期間，下載成 Excel 可以開的檔案', 'deskonly-btn'],
+        ['mExport', 'download', '匯出記帳資料', '選擇期間，下載 Excel 或 CSV', ''],
         ['reload', 'refresh', '重新整理資料', '在別的裝置記了帳，這裡沒看到時使用']])}
       <div class="setfoot"><span class="hint">登入身分：${esc(S.user.email)}</span><button class="btn small danger" id="logout">${DEMO ? '離開預覽' : '登出'}</button></div>
     </div>`, root => {
@@ -1774,7 +1774,7 @@ async function viewFlow() {
 
 /* ---------- 匯出 CSV ---------- */
 const KIND_LABEL = { expense: '支出', income: '收入', transfer: '轉帳', opening_balance: '期初餘額', balance_adjustment: '餘額調整' };
-function txCsv(txs) {
+function txExportRows(txs) {
   const q = v => { const x = v == null ? '' : String(v); return /[",\n\r]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
   const head = ['日期', '時間', '類型', '借方', '貸方', '金額', '幣別', '帳戶', '轉入帳戶', '轉入金額', '轉入幣別', '大分類', '子分類', '專案', '收付人', '借貸對象', '備註', '信用卡入帳日', '買賣', '股數', '單價', '手續費', '交易稅', '當沖', '分攤總額', '紀錄編號'];
   const rows = txs.map(t => {
@@ -1782,9 +1782,13 @@ function txCsv(txs) {
     return [ymd(d), `${pad(d.getHours())}:${pad(d.getMinutes())}`, t.trade_side ? (t.trade_side === 'buy' ? '投資買進' : '投資賣出') : KIND_LABEL[t.kind] || t.kind, J.dr, J.cr,
       t.amount, A?.currency || '', A?.name || '', B?.name || '', t.to_amount ?? '', B?.currency || '', p?.name || '', c?.parent_id ? c.name : '',
       nlName('proj', t.project_id), nlName('payee', t.payee_id), t.counterparty_id ? S.cpMap.get(t.counterparty_id)?.name || '' : '', t.memo || '', t.posted_on || '',
-      t.trade_side === 'buy' ? '買' : t.trade_side === 'sell' ? '賣' : '', t.quantity ?? '', t.unit_price ?? '', t.fee ?? '', t.tax ?? '', t.day_trade ? '是' : '', t.split_total ?? '', t.id].map(q).join(',');
+      t.trade_side === 'buy' ? '買' : t.trade_side === 'sell' ? '賣' : '', t.quantity ?? '', t.unit_price ?? '', t.fee ?? '', t.tax ?? '', t.day_trade ? '是' : '', t.split_total ?? '', t.id];
   });
-  return '﻿' + [head.join(','), ...rows].join('\r\n');   // 加 BOM，Excel 開中文不會亂碼
+  return [head,...rows];
+}
+function txCsv(txs) {
+  const q = v => { const x = v == null ? '' : String(v); return /[",\n\r]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
+  return '﻿' + txExportRows(txs).map(r=>r.map(q).join(',')).join('\r\n');   // 加 BOM，Excel 開中文不會亂碼
 }
 function downloadText(text, name, type = 'text/csv;charset=utf-8') {
   const url = URL.createObjectURL(new Blob([text], { type })), a = document.createElement('a');
@@ -1801,11 +1805,11 @@ function exportTxs(txs, label) {
 function openExport() {
   asPage('export', openExport);
   S.exR ??= { pre: 'year' };
-  openSheet(`<div class="sheethead"><h2>匯出紀錄（CSV）</h2><button class="iconbtn" data-close aria-label="關閉">✕</button></div>
+  openSheet(`<div class="sheethead"><h2>匯出記帳資料</h2><button class="iconbtn" data-close aria-label="關閉">✕</button></div>
     <div class="form"><div class="field"><label>期間</label>${rangeBar('ex', S.exR)}</div>
-      <p class="hint" id="excount" style="margin:0">計算筆數中…</p>
+      <div class="field"><label>格式</label><select id="exformat"><option value="xlsx">Excel (.xlsx)</option><option value="csv">CSV (.csv)</option></select></div><p class="hint" id="excount" style="margin:0">計算筆數中…</p>
       <button class="btn" id="exrun" disabled>匯出</button>
-      <p class="hint" style="margin:0">匯出成 Excel 可以開的 CSV 檔，包含日期、借貸、金額、帳戶、分類、專案、收付人、備註等欄位。大約每 1,000 筆 150 KB。</p></div>`, root => {
+      <p class="hint" style="margin:0">Excel 包含流水及相關清單；CSV 保留原有流水格式。清單為目前狀態，流水依所選期間。</p></div>`, root => {
     bindRangeBar(root, 'ex', S.exR, () => openExport());
     const q = () => applyRange(sb.from('transactions').select(TX_COLS).eq('ledger_id', S.ledger.id), S.exR);
     let n = null;
@@ -1818,10 +1822,67 @@ function openExport() {
       try {
         const txs = await fetchAll(() => q().order('occurred_at').order('id'));
         const [f, t] = rangeOf(S.exR);
-        exportTxs(txs, f || t ? `${f ? ymd(f) : 'start'}_${t ? ymd(addDays(t, -1)) : ymd(new Date())}` : 'all_' + ymd(new Date()));
+        const label = f || t ? `${f ? ymd(f) : 'start'}_${t ? ymd(addDays(t, -1)) : ymd(new Date())}` : 'all_' + ymd(new Date());
+        if ($('#exformat',root).value === 'csv') exportTxs(txs,label); else await exportLedgerExcel(txs,label);
       } catch (e) { fail(e); } finally { b.disabled = false; b.textContent = '匯出'; }
     };
   });
+}
+
+function exportOtherShares(txs) {
+  const oth = [];
+  const modern = new Set(txs.filter(t=>t.split_details?.version===1).map(t=>t.split_id));
+  for (const t of txs) {
+    if(modern.has(t.split_id)){if(t.split_details?.version===1)for(const p of t.split_details.participants)if(p.person_id!==null&&+p.amount>0)oth.push({sourceId:t.id,kind:'expense',account_id:t.account_id,amount:+p.amount,category_id:t.category_id,occurred_at:t.occurred_at,cp:p.person_id});continue;}
+    if (!t.counterparty_id) continue;
+    const A = acct(t.account_id), B = acct(t.to_account_id);
+    if (t.split_id && t.kind === 'transfer' && isRec(B)) {
+      const sib = txs.find(u => u.split_id === t.split_id && u.kind === 'expense');
+      oth.push({ sourceId: t.id, kind: 'expense', account_id: t.account_id, amount: +t.amount, category_id: sib?.category_id ?? t.category_id ?? null, occurred_at: t.occurred_at, cp: t.counterparty_id });
+    } else if (t.kind === 'expense' && isRec(A) && +t.amount < 0)   // 只記應收（沖掉我先前記的全額）：這部分是對方的花費
+      oth.push({ sourceId: t.id, kind: 'expense', account_id: t.account_id, amount: -t.amount, category_id: t.category_id, occurred_at: t.occurred_at, cp: t.counterparty_id });
+    else if (t.split_id && t.kind === 'expense' && isPay(A) && t.split_total != null && +t.split_total > +t.amount)
+      oth.push({ sourceId: t.id, kind: 'expense', account_id: t.account_id, amount: +t.split_total - +t.amount, category_id: t.category_id, occurred_at: t.occurred_at, cp: t.counterparty_id });
+  }
+  return oth;
+}
+
+let excelLoading;
+async function excelLib(){
+  if(window.ExcelJS) return window.ExcelJS;
+  if(!excelLoading) excelLoading=new Promise((resolve,reject)=>{const el=document.createElement('script');el.src='https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';el.onload=()=>window.ExcelJS?resolve(window.ExcelJS):reject(new Error('Excel 套件載入失敗'));el.onerror=()=>reject(new Error('Excel 套件載入失敗，請確認網路'));document.head.appendChild(el);}).catch(e=>{excelLoading=null;throw e;});
+  return excelLoading;
+}
+async function saveExcel(sheets,name){
+  const E=await excelLib(), book=new E.Workbook();
+  for(const [title,rows] of sheets){const ws=book.addWorksheet(title,{views:[{state:'frozen',ySplit:1}]});
+    ws.addRows(rows); const h=ws.getRow(1);h.font={bold:true,color:{argb:'FFFFFFFF'}};h.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF287C80'}};
+    if(rows[0]?.length)ws.autoFilter={from:{row:1,column:1},to:{row:Math.max(1,rows.length),column:rows[0].length}};
+    (rows[0]||[]).forEach((label,i)=>{const col=ws.getColumn(i+1);col.width=Math.min(55,Math.max(12,...rows.slice(0,1000).map(r=>String(r[i]??'').replace(/[^\x00-\xff]/g,'xx').length+2)));if(/金額|支出|收入|負擔|餘額|總額|單價|手續費|交易稅/.test(label))col.numFmt='#,##0.00;[Red]-#,##0.00';if(/占比/.test(label))col.numFmt='0.0%';});
+  }
+  const buf=await book.xlsx.writeBuffer();downloadText(buf,name+'.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');toast('已匯出 Excel');
+}
+const exportCur=t=>acct(t.account_id)?.currency||'TWD';
+function projectSheets(txs,name,oth=exportOtherShares(txs)){
+ const shares=[...txs.filter(t=>t.kind==='expense').map(t=>({...t,person:'我'})),...oth.map(t=>({...t,person:S.cpMap.get(t.cp)?.name||'其他人'}))];
+ const currencies=[...new Set([...txs,...oth].map(exportCur))];
+ const overview=[['專案','幣別','我的支出','收入','其他人負擔','全案支出','原始流水筆數']];
+ const cats=[['幣別','大分類','子分類','我的支出','其他人負擔','全案支出','占比']];
+ const people=[['幣別','負擔人','負擔金額','占比']];
+ const details=[['日期','紀錄編號','分攤組別','摘要','幣別','負擔人','負擔金額']];
+ const src=new Map(txs.map(t=>[t.id,t]));
+ for(const t of shares){const a=src.get(t.sourceId??t.id)||t;details.push([ymd(new Date(t.occurred_at)),a.id,a.split_id||'',a.memo||'',exportCur(t),t.person,+t.amount]);}
+ for(const c of currencies){const ts=txs.filter(t=>exportCur(t)===c), os=oth.filter(t=>exportCur(t)===c), mine=ts.filter(t=>t.kind==='expense').reduce((a,t)=>a+ +t.amount,0), other=os.reduce((a,t)=>a+ +t.amount,0), total=mine+other;
+ overview.push([name,c,mine,ts.filter(t=>t.kind==='income').reduce((a,t)=>a+ +t.amount,0),other,total,ts.length]);
+ const cm=new Map(),pm=new Map();for(const t of shares.filter(t=>exportCur(t)===c)){const cat=S.catMap.get(t.category_id), parent=cat?.parent_id?S.catMap.get(cat.parent_id):cat, key=JSON.stringify([parent?.name||'未分類',cat?.parent_id?cat.name:'']);const v=cm.get(key)||[0,0];v[t.sourceId==null?0:1]+= +t.amount;cm.set(key,v);pm.set(t.person,(pm.get(t.person)||0)+ +t.amount);}
+ for(const [key,v] of cm)cats.push([c,...JSON.parse(key),...v,v[0]+v[1],total?(v[0]+v[1])/total:0]);for(const [person,v] of pm)people.push([c,person,v,total?v/total:0]);}
+ return [['專案總覽',overview],['流水明細',txExportRows(txs)],['分類統計',cats],['分攤明細',details],['分攤統計',people]];
+}
+async function exportLedgerExcel(txs,label){
+ const sheets=[['流水明細',txExportRows(txs)],['帳戶清單',[['名稱','幣別','餘額'],...S.accts.map(a=>[a.name,a.currency,S.bal.get(a.id)??''])]],['分類清單',[['名稱','上層分類','類型'],...S.cats.map(c=>[c.name,S.catMap.get(c.parent_id)?.name||'',c.kind||''])]],['專案清單',[['名稱','備註','隱藏'],...S.nl.proj.map(p=>[p.name,p.memo||'',p.hidden?'是':'否'])]],['分攤對象',[['名稱','隱藏'],...S.cps.map(c=>[c.name,c.hidden?'是':'否'])]]];
+ const stats=[['專案','幣別','我的支出','收入','其他人負擔','全案支出','原始流水筆數']], detail=[['專案','日期','紀錄編號','分攤組別','摘要','幣別','負擔人','負擔金額']];
+ for(const p of S.nl.proj){const ps=projectSheets(txs.filter(t=>t.project_id===p.id),p.name);stats.push(...ps[0][1].slice(1));detail.push(...ps[3][1].slice(1).map(r=>[p.name,...r]));}
+ sheets.push(['專案統計',stats],['分攤明細',detail],['借貸明細',txExportRows(txs.filter(t=>t.counterparty_id!=null))]);await saveExcel(sheets,'蝦蝦記帳_'+label);
 }
 
 /* ---------- 批次修改（電腦版流水） ---------- */
@@ -2906,24 +2967,11 @@ function bindPie(box, list, label, cur = 'TWD', onFilter = () => {}) {
 async function openNamed(k, id) {
   const N = NL[k], x = S.nlMap[k].get(id); if (!x) return manageNamed(k);
   const pg = { key: `nl:${k}:${id}`, reopen: () => openNamed(k, id) };
-  const head = `<div class="sheethead"><h2>${esc(x.name)}</h2><button class="iconbtn" data-close aria-label="關閉">✕</button></div>`;
+  const head = `<div class="sheethead"><h2>${esc(x.name)}</h2>${k === 'proj' ? '<button class="linkbtn" id="nlexport">匯出 Excel</button>' : ''}<button class="iconbtn" data-close aria-label="關閉">✕</button></div>`;
   openSheet(head + '<div class="spinner">載入中…</div>', null, pg);
   const txs = await fetchAll(() => sb.from('transactions').select(TX_COLS).eq('ledger_id', S.ledger.id).eq(N.col, id).order('occurred_at', { ascending: false }).order('id', { ascending: false }));
   // 其他人的份額：我先付的分攤（轉到應收、有對象）＋對方先付的分攤（帳單總額 − 我的份額），分類沿用同一組分攤的支出
-  const oth = [];
-  const modern = new Set(txs.filter(t=>t.split_details?.version===1).map(t=>t.split_id));
-  for (const t of txs) {
-    if(modern.has(t.split_id)){if(t.split_details?.version===1)for(const p of t.split_details.participants)if(p.person_id!==null&&+p.amount>0)oth.push({sourceId:t.id,kind:'expense',account_id:t.account_id,amount:+p.amount,category_id:t.category_id,occurred_at:t.occurred_at,cp:p.person_id});continue;}
-    if (!t.counterparty_id) continue;
-    const A = acct(t.account_id), B = acct(t.to_account_id);
-    if (t.split_id && t.kind === 'transfer' && isRec(B)) {
-      const sib = txs.find(u => u.split_id === t.split_id && u.kind === 'expense');
-      oth.push({ sourceId: t.id, kind: 'expense', account_id: t.account_id, amount: +t.amount, category_id: sib?.category_id ?? t.category_id ?? null, occurred_at: t.occurred_at, cp: t.counterparty_id });
-    } else if (t.kind === 'expense' && isRec(A) && +t.amount < 0)   // 只記應收（沖掉我先前記的全額）：這部分是對方的花費
-      oth.push({ sourceId: t.id, kind: 'expense', account_id: t.account_id, amount: -t.amount, category_id: t.category_id, occurred_at: t.occurred_at, cp: t.counterparty_id });
-    else if (t.split_id && t.kind === 'expense' && isPay(A) && t.split_total != null && +t.split_total > +t.amount)
-      oth.push({ sourceId: t.id, kind: 'expense', account_id: t.account_id, amount: +t.split_total - +t.amount, category_id: t.category_id, occurred_at: t.occurred_at, cp: t.counterparty_id });
-  }
+  const oth = exportOtherShares(txs);
   const by = projSum(txs);
   for (const o of oth) { const c = acct(o.account_id)?.currency || 'TWD'; by[c] ??= { e: 0, i: 0 }; }
   const curs = Object.keys(by).sort((a, b) => (a !== 'TWD') - (b !== 'TWD') || a.localeCompare(b));
@@ -2969,6 +3017,7 @@ async function openNamed(k, id) {
     <div id="nlfilterbar" hidden style="margin:6px 0;display:flex;justify-content:space-between;gap:8px"><span class="hint" id="nlfiltertext"></span><button type="button" class="linkbtn" id="nlclear">清除篩選</button></div><div id="nlrecords">${txs.length ? `<div class="list" style="box-shadow:none;border:1px solid var(--line)">${txs.filter(t=>!isZeroSplit(t)).map((t, i, a) => txRow(t, { prev: a[i - 1], showDate: true, projectView:k === 'proj' })).join('')}</div>` : '<p class="hint">還沒有紀錄。</p>'}</div></div>
     <div class="two"><button class="btn ghost" id="nledit">改名／隱藏</button><button class="btn danger" id="nldel">刪除</button></div>
     <p class="hint" id="nldelhint" hidden style="margin:0">刪除後，${txs.length} 筆紀錄會變成沒有${N.label}，紀錄本身不會刪除。</p></div>`, root => {
+    const ex = $('#nlexport',root); if(ex) ex.onclick=async()=>{ex.disabled=true;try{await saveExcel(projectSheets(txs,x.name,oth),'蝦蝦記帳_'+fileSafe(x.name)+'_'+ymd(new Date()));}catch(e){fail(e);}finally{ex.disabled=false;}};
     bindRows(root, txs);
     const pb = $('#piebox', root);
     const cs = $('#nlcur', root); if (cs) cs.onchange = () => { S.nlCur = cs.value; openNamed(k, id); };
