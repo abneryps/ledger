@@ -1241,12 +1241,22 @@ const recurFrom = r => r.done_until ? ymd(addDays(new Date(r.done_until + 'T00:0
 const recurPending = r => r.active ? recurDates(r, recurFrom(r), ymd(new Date())).filter(d => !(r.handled || []).includes(d)) : [];
 const recurNext = r => { if (!r.active) return null; const t = ymd(addDays(new Date(), 1)); const n = recurDates(r, t > recurFrom(r) ? t : recurFrom(r), ymd(addDays(new Date(), 800))); return n[0] || null; };
 const recurDue = () => (S.recur || []).flatMap(r => recurPending(r).map(d => ({ r, d })));
+// 股利仍入帳到收款帳戶，另一個帳戶欄位只用來連結標的。
+function recurIncomeCanLink(categoryId) {
+  const cat = S.catMap.get(+categoryId);
+  return cat?.kind === 'income' && (cat.is_investment || /股利|股息|配息/.test(cat.name));
+}
+function recurDetail(r) {
+  const A = acct(r.account_id), B = acct(r.to_account_id);
+  if (r.kind === 'transfer') return `${A?.name || '?'} → ${B?.name || '?'}`;
+  if (r.kind === 'invest') return `${A?.name || '?'} 買進 ${B?.name || '?'}`;
+  const link = r.kind === 'income' && r.to_account_id ? ` · 標的：${isInv(B) ? B.name : '請重新指定'}` : '';
+  return `${catLabel(r.category_id)} · ${A?.name || '?'}${link}`;
+}
 function recurDesc(r) {
   const days = r.days.join('、');
   const when = r.freq === 'weekly' ? `每週${r.days.map(d => WK[d]).join('、')}` : r.freq === 'yearly' ? `每年 ${r.month}/${days}` : r.freq === 'nmonths' ? `每 ${r.every} 個月 ${days} 號` : `每月 ${days} 號`;
-  const A = acct(r.account_id), B = acct(r.to_account_id);
-  const what = r.kind === 'transfer' ? `${A?.name || '?'} → ${B?.name || '?'}` : r.kind === 'invest' ? `${A?.name || '?'} 買進 ${B?.name || '?'}` : `${catLabel(r.category_id)} · ${A?.name || '?'}`;
-  return `${when}・${what}`;
+  return `${when}・${recurDetail(r)}`;
 }
 // 標記某一天已處理（記入或略過），連續處理完的往前推進 done_until
 async function recurHandle(r, d) {
@@ -1258,8 +1268,13 @@ async function recurHandle(r, d) {
 }
 function recurRow(r, d, amount) {
   const row = { ledger_id: S.ledger.id, occurred_at: new Date(d + 'T12:00').toISOString(), memo: r.memo || r.name, account_id: r.account_id, amount };
-  if (r.kind === 'expense' || r.kind === 'income') Object.assign(row, { kind: r.kind, category_id: r.category_id });
-  else Object.assign(row, { kind: 'transfer', to_account_id: r.to_account_id, to_amount: amount, ...(r.kind === 'invest' ? { trade_side: 'buy', quantity: null, unit_price: null } : {}) });
+  if (r.kind === 'expense' || r.kind === 'income') {
+    Object.assign(row, { kind: r.kind, category_id: r.category_id });
+    if (r.kind === 'income' && r.to_account_id) {
+      if (!isInv(acct(r.to_account_id))) throw new Error('投資標的已無法使用，請先編輯這筆定期紀錄。');
+      Object.assign(row, { to_account_id: r.to_account_id, to_amount: null });
+    }
+  } else Object.assign(row, { kind: 'transfer', to_account_id: r.to_account_id, to_amount: amount, ...(r.kind === 'invest' ? { trade_side: 'buy', quantity: null, unit_price: null } : {}) });
   return row;
 }
 function openRecurDue() {
@@ -1268,7 +1283,7 @@ function openRecurDue() {
   openSheet(`<div class="sheethead"><h2>定期紀錄待確認</h2><button class="iconbtn" data-close aria-label="關閉">✕</button></div>
     ${items.length ? `<p class="hint" style="margin:0 0 10px">金額不對可以先改再記入；這期不用記就按略過。投資只記金額，股數之後在庫存明細補。</p>
       <div class="list">${items.map(({ r, d }, i) => `<div class="row" style="cursor:default;flex-wrap:wrap;gap:8px" data-i="${i}">
-        <div style="flex:1 1 100%;min-width:0"><div class="title">${esc(r.name)} <small class="chip">${RK[r.kind]}</small></div><small class="muted">${fmtD(new Date(d + 'T00:00'))}・${esc(recurDesc(r).split('・')[1])}</small></div>
+        <div style="flex:1 1 100%;min-width:0"><div class="title">${esc(r.name)} <small class="chip">${RK[r.kind]}</small></div><small class="muted">${fmtD(new Date(d + 'T00:00'))}・${esc(recurDetail(r))}</small></div>
         <input class="num" inputmode="decimal" value="${nf.format(r.amount).replace(/,/g, '')}" aria-label="金額" style="flex:1;min-width:0;text-align:right;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font-size:16px">
         <button type="button" class="btn small ghost" data-skip="${i}">略過</button><button type="button" class="btn small" data-ok="${i}">記入</button></div>`).join('')}</div>
       ${items.length > 1 ? '<button class="btn" id="rdall" style="width:100%;margin-top:12px">全部記入</button>' : ''}`
@@ -1346,6 +1361,8 @@ function editRecur(id) {
         <div class="field"><label for="ra">${k === 'invest' ? '每次投入金額' : '金額'}</label><input id="ra" class="amount" inputmode="decimal" placeholder="0" value="${esc(String(st.amount))}"></div>
         <div class="field"><label for="racc">${k === 'income' ? '入帳帳戶' : k === 'expense' ? '付款帳戶' : k === 'invest' ? '扣款帳戶' : '轉出帳戶'}</label><select id="racc">${acctOptions(fromF, st.account_id)}</select></div>
         ${k === 'expense' || k === 'income' ? `<div class="field"><label for="rcat">分類</label><select id="rcat">${catOptions(k, st.category_id)}</select></div>` : ''}
+        ${k === 'income' ? `<div class="field" id="rinvlink" style="display:none"><label for="rlink">來自哪一檔投資 <small class="muted">選填</small></label><select id="rlink"><option value="">（不指定）</option>${st.to_account_id && !isInv(acct(st.to_account_id)) ? `<option value="${esc(st.to_account_id)}" selected>（標的已無法使用）</option>` : ''}${acctOptions(isInv, st.to_account_id)}</select>
+          <span class="hint">設定一次即可帶入每期配息；金額仍可在待確認時修改。</span></div>` : ''}
         ${k === 'transfer' ? `<div class="field"><label for="rto">轉入帳戶</label><select id="rto">${acctOptions(a => a.id !== st.account_id, st.to_account_id)}</select></div>` : ''}
         ${k === 'invest' ? `<div class="field"><label for="rto">投資標的（帳戶）</label><select id="rto">${acctOptions(isInv, st.to_account_id)}</select></div>` : ''}
         ${recurSchedHtml(st)}
@@ -1355,13 +1372,22 @@ function editRecur(id) {
         <div class="formbtns">${r0 ? '<button type="button" class="btn danger" id="rdel">刪除</button>' : ''}<button class="btn" type="submit">儲存</button></div>
       </form>`, root => {
       const g = x => $('#' + x, root), err = m => g('rerr2').textContent = m;
+      const syncIncomeLink = (categoryChanged = false) => {
+        if (!g('rlink')) return;
+        const show = recurIncomeCanLink(g('rcat').value) || (!categoryChanged && !!g('rlink').value);
+        g('rinvlink').style.display = show ? '' : 'none';
+        if (!show) g('rlink').value = '';
+      };
+      syncIncomeLink();
       const grab = () => {
         st.name = g('rn').value; st.amount = g('ra').value; st.account_id = +g('racc').value || null; st.memo = g('rm').value;
         if (g('rcat')) st.category_id = +g('rcat').value || null; if (g('rto')) st.to_account_id = +g('rto').value || null;
+        if (g('rlink')) st.to_account_id = +g('rlink').value || null;
         recurSchedGrab(root, st); if (g('rpause')) st.active = !g('rpause').checked;
       };
       $$('[data-k]', root).forEach(b => b.onclick = () => { grab(); if (st.kind !== b.dataset.k) { st.kind = b.dataset.k; st.category_id = null; st.to_account_id = null; } render(); });
       g('racc').onchange = () => { grab(); if (st.kind === 'transfer') render(); };
+      if (st.kind === 'income' && g('rcat')) g('rcat').onchange = () => { syncIncomeLink(true); grab(); };
       g('rfq').onchange = () => { grab(); recurFreqChange(st, g('rfq').value); render(); };
       g('rf').onsubmit = async e => {
         e.preventDefault(); grab();
@@ -1369,9 +1395,10 @@ function editRecur(id) {
         if (!st.name.trim()) return err('請輸入名稱。'); if (!(amt > 0)) return err('請輸入金額。'); if (!st.account_id) return err('請選帳戶。');
         if ((st.kind === 'expense' || st.kind === 'income') && !st.category_id) return err('請選分類。');
         if ((st.kind === 'transfer' || st.kind === 'invest') && !st.to_account_id) return err(st.kind === 'invest' ? '請選投資標的。' : '請選轉入帳戶。');
-        if (st.to_account_id && acct(st.to_account_id).currency !== acct(st.account_id).currency) return err('兩個帳戶幣別不同，定期紀錄只支援同幣別。');
+        if ((st.kind === 'transfer' || st.kind === 'invest') && st.to_account_id && acct(st.to_account_id)?.currency !== acct(st.account_id)?.currency) return err('兩個帳戶幣別不同，定期紀錄只支援同幣別。');
+        if (st.kind === 'income' && st.to_account_id && !isInv(acct(st.to_account_id))) return err('請重新選擇投資標的，或選「不指定」。');
         const se = recurSchedCheck(st); if (se) return err(se);
-        const row = { name: st.name.trim(), kind: st.kind, account_id: st.account_id, to_account_id: st.kind === 'transfer' || st.kind === 'invest' ? st.to_account_id : null,
+        const row = { name: st.name.trim(), kind: st.kind, account_id: st.account_id, to_account_id: ['transfer', 'invest', 'income'].includes(st.kind) ? st.to_account_id : null,
           category_id: st.kind === 'expense' || st.kind === 'income' ? st.category_id : null, amount: amt, memo: st.memo.trim() || null, ...recurSchedRow(st), active: st.active };
         // 新規則：開始日期之前的不會跳出來；改了週期或開始日期就從今天之後重新計算
         if (!r0) row.done_until = st.start_date <= ymd(new Date()) ? ymd(addDays(new Date(st.start_date + 'T00:00'), -1)) : null;
@@ -4013,7 +4040,7 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
           if (row.kind === 'transfer' && acct(row.to_account_id)?.currency !== acct(row.account_id)?.currency) toast('兩個帳戶幣別不同，沒有建立定期紀錄。');
           else {
             const rule = { ledger_id: S.ledger.id, name: st.rec.name.trim(), kind: inv ? 'invest' : row.kind, account_id: row.account_id,
-              to_account_id: row.kind === 'transfer' ? row.to_account_id : null, category_id: row.kind === 'expense' || row.kind === 'income' ? row.category_id : null,
+              to_account_id: row.kind === 'transfer' || row.kind === 'income' ? row.to_account_id : null, category_id: row.kind === 'expense' || row.kind === 'income' ? row.category_id : null,
               amount: row.amount, memo: row.memo, ...recurSchedRow(st.rec), active: true, done_until: recDone(st.rec) };
             const x = await sb.from('recurring').insert(rule); if (x.error) throw new Error('紀錄已儲存，但定期紀錄沒建立成功：' + x.error.message);
           }
