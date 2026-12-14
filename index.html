@@ -3556,6 +3556,29 @@ function mapJournal(dr, cr, amt) {
   return { err: '借方和貸方至少要有一邊是帳戶。' };
 }
 
+
+const receiptLibs = new Map();
+function receiptLib(url, name) {
+  if (window[name]) return Promise.resolve(window[name]);
+  if (!receiptLibs.has(url)) receiptLibs.set(url, new Promise((resolve,reject)=>{const el=document.createElement('script');el.src=url;el.onload=()=>resolve(window[name]);el.onerror=()=>{receiptLibs.delete(url);el.remove();reject(new Error('辨識元件載入失敗'));};document.head.append(el);}));
+  return receiptLibs.get(url);
+}
+function receiptQR(t) {
+  const m=/^([A-Z]{2}\d{8})(\d{3})(\d{2})(\d{2})\d{4}[0-9a-f]{8}([0-9a-f]{8})/i.exec(t||'');
+  if(!m)return null; const date=`${+m[2]+1911}-${m[3]}-${m[4]}`,amount=parseInt(m[5],16);
+  return amount>0 && !isNaN(Date.parse(date)) ? {date,amount,currency:'TWD',merchant:'',summary:m[1]}:null;
+}
+function receiptText(t) {
+  const m=t.match(/(?:應付金額|總金額|總計|合計|實付|grand total|amount due|total)\s*[:：]?\s*(?:NT\$|[$€¥₫])?\s*([0-9][0-9,]*(?:\.\d{1,2})?)/ig)||[];
+  const amounts=m.map(x=>Number(x.match(/[0-9][0-9,]*(?:\.\d{1,2})?$/)[0].replace(/,/g,'')));
+  const d=t.match(/(20\d{2})[\/.-](\d{1,2})[\/.-](\d{1,2})/);
+  return {amount:amounts.length?amounts[amounts.length-1]:null,date:d?`${d[1]}-${d[2].padStart(2,'0')}-${d[3].padStart(2,'0')}`:null,currency:/NT\$|TWD|新臺幣|新台幣/i.test(t)?'TWD':/VND|₫/i.test(t)?'VND':/JPY/i.test(t)?'JPY':/USD/i.test(t)?'USD':/EUR|€/i.test(t)?'EUR':null,summary:'',raw:t.slice(0,3000)};
+}
+async function receiptCanvas(file) {
+  if(!file.type.startsWith('image/')||file.size>20*1024*1024)throw new Error('請選擇 20 MB 以下圖片');
+  const u=URL.createObjectURL(file);try{const im=new Image();im.src=u;await im.decode();const c=document.createElement('canvas'),r=Math.min(1,1800/Math.max(im.width,im.height));c.width=Math.max(1,Math.round(im.width*r));c.height=Math.max(1,Math.round(im.height*r));c.getContext('2d').drawImage(im,0,0,c.width,c.height);return c;}finally{URL.revokeObjectURL(u);}
+}
+
 function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLink, cat, memo, amount: amt0, date: date0, copy = false, toId, asBuy = false } = {}) {
   if(tx?.is_fee && tx.parent_transaction_id){ sb.from('transactions').select(TX_COLS).eq('ledger_id',S.ledger.id).eq('id',tx.parent_transaction_id).single().then(r=>r.error?fail(r.error):openForm({tx:r.data})); return; }
   const src = tx;   // 複製時：用原紀錄填表，但存成一筆新的
@@ -3781,6 +3804,7 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
       <div class="sheethead"><div class="hd"><img src="${SHRIMP_WRITE}" alt="" width="52" height="52"><h2>${tx ? '編輯紀錄' : copy ? '複製紀錄' : '記一筆'}</h2></div><button class="iconbtn" data-close aria-label="關閉">✕</button></div>
       <form class="form" id="txf" novalidate>
         ${st.mode === 'other' ? '' : `<div class="seg tabs5" role="group">${tabs.map(([k, n]) => `<button type="button" data-mode="${k}" aria-pressed="${st.mode === k}">${n}</button>`).join('')}</div>`}
+        ${!tx && !copy && st.mode==='expense' ? `<div class="card" style="padding:12px"><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn ghost" id="receiptCamera">📷 拍照辨識</button><button type="button" class="btn ghost" id="receiptGallery">選取收據</button></div><input hidden type="file" accept="image/*" capture="environment" id="receiptCamFile"><input hidden type="file" accept="image/*" id="receiptFile"><label class="toggle"><input type="checkbox" id="receiptLocal" ${st.receiptLocal?'checked':''}> 僅使用本機辨識（不傳送照片）</label><p class="hint" id="receiptStatus" role="status">${esc(st.receiptStatus||'優先掃描 QR Code；AI 免費額度不足時改用本機 OCR。')}</p>${st.receiptRaw?`<details><summary>辨識文字</summary><pre style="white-space:pre-wrap">${esc(st.receiptRaw)}</pre></details>`:''}</div>`:''}
         <div class="two" id="fdates"><div class="field"><label for="fwhen">${st.mode === 'other' ? '日期' : '消費日'}</label><input id="fwhen" type="date" value="${st.when}"></div>
           <div class="field" id="fpostbox" hidden><label for="fpost">信用卡入帳日 <small class="muted">選填</small></label><input id="fpost" type="date" value="${st.posted}"></div></div>
         <p class="hint" id="fposthint" hidden style="margin:-4px 0 0">入帳日跟消費日不同時才需要填，信用卡帳單會依入帳日分期。</p>
@@ -3877,6 +3901,28 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
         : line('成交金額', money(c.gross, cur)) + line('手續費＋交易稅', money(-(c.f + c.t), cur)) + line('<strong>實收金額</strong>', `<strong>${isFinite(c.total) ? money(c.total, cur) : '—'}</strong>`) + line('賣出成本', isFinite(c.cost) ? money(c.cost, cur) : '—')
           + line('<strong>已實現損益</strong>', c.pl == null ? '—' : `<strong>${money(c.pl, cur, true)}${c.cost > 0 ? `（${(c.pl / c.cost * 100).toFixed(2)}%）` : ''}</strong>`, c.pl >= 0 ? 'inc' : 'exp');
     };
+    if(g('receiptCamera')) {
+      g('receiptCamera').onclick=()=>g('receiptCamFile').click();g('receiptGallery').onclick=()=>g('receiptFile').click();
+      g('receiptLocal').onchange=()=>{st.receiptLocal=g('receiptLocal').checked;};
+      const scan=async file=>{
+        if(!file||st.receiptBusy)return;st.receiptBusy=true;
+        const status=g('receiptStatus'),form=g('txf');const report=t=>{status.textContent=t;st.receiptStatus=t;};
+        const controls=[...form.querySelectorAll('button,input,select')].filter(e=>!e.disabled);controls.forEach(e=>e.disabled=true);
+        try{report('正在辨識 QR Code…');const c=await receiptCanvas(file);let result=null,method='QR Code';
+          try{const qr=await receiptLib('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js','jsQR');const d=c.getContext('2d').getImageData(0,0,c.width,c.height);result=receiptQR(qr(d.data,d.width,d.height)?.data);}catch(e){}
+          if(!result&&!st.receiptLocal&&confirm('允許將收據圖片傳送至 Google Gemini 免費服務辨識？免費服務可能使用提交內容改善產品。取消則使用本機 OCR。')){
+            report('AI 辨識中…');try{const cats=S.cats.filter(x=>x.kind==='expense'&&!x.hidden).map(x=>({id:x.id,name:catLabel(x.id)||x.name}));const r=await sb.functions.invoke('receipt-recognize',{body:{image:c.toDataURL('image/jpeg',0.8).split(',')[1],categories:cats}});if(!r.error&&r.data?.amount>0){result=r.data;method='AI';}}catch(e){}
+          }
+          if(!result){report('切換免費本機 OCR…');method='OCR';const T=await receiptLib('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js','Tesseract');const w=await T.createWorker('chi_tra+eng',1,{logger:m=>{if(m.status==='recognizing text')report('本機 OCR '+Math.round(m.progress*100)+'%');}});try{result=receiptText((await w.recognize(c)).data.text);}finally{await w.terminate();}}
+          if(!form.isConnected)return;grab();const cur=String(result.currency||'').toUpperCase(),ac=acct(+st.acc)?.currency||'TWD';let note='';
+          if(Number.isFinite(+result.amount)&&+result.amount>0){if(cur===ac){st.amount=String(+result.amount);}else if(cur&&cur!=='TWD'&&S.fxReady){st.fxCur=cur;st.fxAmt=String(+result.amount);st.amount='';note='；請手動填入帳戶幣別金額';}else{note='；請確認幣別並手動輸入金額';}}
+          if(/^\d{4}-\d{2}-\d{2}$/.test(result.date||'')&&!isNaN(Date.parse(result.date)))st.when=result.date;
+          const memo=[result.merchant,result.summary].filter(x=>typeof x==='string'&&x.trim()).join('・').slice(0,250);if(memo)st.memo=memo;
+          const cat=S.catMap.get(+result.category_id);if(cat&&cat.kind==='expense'&&!cat.hidden){st.cat=cat.id;st.catTop=cat.parent_id||cat.id;}
+          st.receiptRaw=String(result.raw||'').slice(0,3000);st.receiptStatus=method+' 辨識完成，請確認所有欄位'+note;render();
+        }catch(e){report('辨識未完成，請手動記帳：'+(e.message||'未知錯誤'));}finally{st.receiptBusy=false;controls.forEach(e=>e.disabled=false);}
+      };['receiptCamFile','receiptFile'].forEach(id=>g(id).onchange=e=>{const f=e.target.files[0];e.target.value='';scan(f);});
+    }
     $$('[data-mode]', root).forEach(b => b.onclick = () => {
       grab(); const to = b.dataset.mode;
       if (to === 'journal' && st.mode !== 'journal') { // 把目前填的內容帶進分錄
