@@ -784,7 +784,16 @@ function toast(msg, ms = 2600, action) {
 }
 function fail(e) { console.error(e); toast('出錯了：' + (e?.message || e)); }
 async function fetchAll(build) { // 分頁取回超過 1000 筆
-  const out = []; for (let i = 0; ; i += 1000) { const { data, error } = await build().range(i, i + 999); if (error) throw error; out.push(...data); if (data.length < 1000) return out; }
+  const epoch=ledgerEpoch, out=[];
+  for (;;) {
+    const q=build();
+    const {data,error,count}=await q.range(out.length,out.length+999);
+    if(epoch!==ledgerEpoch) throw new Error('帳本已切換');
+    if(error) throw error;
+    if(!Array.isArray(data)) throw new Error('資料載入不完整');
+    out.push(...data);
+    if(!data.length || (count!=null && out.length>=count) || (DEMO && data.length<1000)) return out;
+  }
 }
 
 /* ---------- state ---------- */
@@ -958,42 +967,48 @@ function renderLogin(mode = 'in', msg = '') {
 }
 
 async function ensureLedger() {
-  let { data, error } = await sb.from('ledgers').select('*').order('created_at');
-  if (error) throw error;
+  const uid=S.user.id, turn=ledgerEpoch;
+  const list=()=>fetchAll(()=>sb.from('ledgers').select('*').order('created_at').order('id'));
+  let data=await list();
   if (!data.length) {
     const c = await sb.rpc('create_starter_ledger', { p_name: '我的帳本' }); if (c.error) throw c.error;
-    ({ data, error } = await sb.from('ledgers').select('*').order('created_at')); if (error) throw error;
+    data=await list();
   }
-  const mem = await sb.from('ledger_members').select('ledger_id,role').eq('user_id', S.user.id); if (mem.error) throw mem.error;
-  const role = new Map(mem.data.map(x => [x.ledger_id, x.role]));
+  const members=await fetchAll(()=>sb.from('ledger_members').select('ledger_id,role').eq('user_id',uid).order('ledger_id'));
+  if(turn!==ledgerEpoch || uid!==S.user?.id) return;
+  const role = new Map(members.map(x => [x.ledger_id, x.role]));
   S.ledgers = data.map(l => ({ ...l, role: role.get(l.id) || 'viewer' }));
   const want = LS.get('ledger');
   S.ledger = S.ledgers.find(l => l.id === want) || S.ledgers[0];
 }
 
+let refEpoch=0, ledgerEpoch=0;
 async function loadRef() {
-  const L = S.ledger.id;
+  const epoch=++refEpoch, L = S.ledger.id;
+  const page=async build=>{try{return {data:await fetchAll(build)}}catch(error){return {error}}};
   const rs = await Promise.all([
-    sb.from('accounts').select('*').eq('ledger_id', L).order('sort_order', { nullsFirst: false }).order('id'),
-    sb.from('account_balances').select('id,balance').eq('ledger_id', L),
-    sb.from('categories').select('*').eq('ledger_id', L).order('sort_order', { nullsFirst: false }).order('id'),
-    sb.from('counterparties').select('*').eq('ledger_id', L).order('sort_order', { nullsFirst: false }).order('name'),
-    sb.from('payees').select('*').eq('ledger_id', L).order('sort_order', { nullsFirst: false }).order('name'),
-    sb.from('projects').select('*').eq('ledger_id', L).order('sort_order', { nullsFirst: false }).order('name'),
-    sb.from('counterparty_balances').select('id,currency,balance,tx_count,last_at').eq('ledger_id', L),
-    sb.from('investment_positions').select('id,cost,shares,realized,trades,last_trade').eq('ledger_id', L),
+    page(()=>sb.from('accounts').select('*').eq('ledger_id', L).order('sort_order', { nullsFirst: false }).order('id')),
+    page(()=>sb.from('account_balances').select('id,balance').eq('ledger_id', L).order('id')),
+    page(()=>sb.from('categories').select('*').eq('ledger_id', L).order('sort_order', { nullsFirst: false }).order('id')),
+    page(()=>sb.from('counterparties').select('*').eq('ledger_id', L).order('sort_order', { nullsFirst: false }).order('name').order('id')),
+    page(()=>sb.from('payees').select('*').eq('ledger_id', L).order('sort_order', { nullsFirst: false }).order('name').order('id')),
+    page(()=>sb.from('projects').select('*').eq('ledger_id', L).order('sort_order', { nullsFirst: false }).order('name').order('id')),
+    page(()=>sb.from('counterparty_balances').select('id,currency,balance,tx_count,last_at').eq('ledger_id', L).order('id').order('currency')),
+    page(()=>sb.from('investment_positions').select('id,cost,shares,realized,trades,last_trade').eq('ledger_id', L).order('id')),
     sb.from('member_prefs').select('prefs').eq('ledger_id', L).eq('user_id', S.user.id),
-    sb.from('recurring').select('*').eq('ledger_id', L).order('id'),
+    page(()=>sb.from('recurring').select('*').eq('ledger_id', L).order('id')),
     sb.from('transactions').select('occurred_at').eq('ledger_id', L).order('occurred_at').limit(1),
     sb.from('transactions').select('fx_amount').eq('ledger_id', L).limit(1),
   ]);
-  // 刷卡外幣欄位還沒建立時（尚未執行 card-fx.sql），外幣金額欄位先不顯示
-  S.fxReady = !rs[11].error;
-  // 收付人／專案的表還沒建立時（尚未執行 payees-projects.sql），其他功能照常使用
-  S.nlReady = !rs[4].error && !rs[5].error;
-  if (!S.nlReady) { rs[4] = rs[5] = { data: [] }; console.warn('收付人／專案資料表尚未建立'); }
-  TX_COLS = (S.nlReady ? TX_BASE + ',payee_id,project_id' : TX_BASE) + (S.fxReady ? ',fx_currency,fx_amount' : '');
-  for (const r of rs) if (r.error) throw r.error;
+  if(epoch!==refEpoch || S.ledger.id!==L) return false;
+  const missing=(r,codes)=>r.error && codes.includes(r.error.code);
+  const fxReady=!rs[11].error;
+  if(missing(rs[11],['42703','PGRST204'])) rs[11]={data:[]};
+  const nlReady=!rs[4].error&&!rs[5].error;
+  for(const i of [4,5]) if(missing(rs[i],['42P01','PGRST205'])) rs[i]={data:[]};
+  for(const r of rs) if(r.error) throw r.error;
+  S.fxReady=fxReady; S.nlReady=nlReady;
+  TX_COLS=(S.nlReady?TX_BASE+',payee_id,project_id':TX_BASE)+(S.fxReady?',fx_currency,fx_amount':'');
   const [a, b, c, p, py, pj, pb, ip, mp, rc, ft] = rs.map(r => r.data);
   for (const [k, list] of [['payee', py], ['proj', pj]]) { S.nl[k] = list; S.nlMap[k] = new Map(list.map(x => [x.id, x])); }
   S.firstYear = ft[0] ? new Date(ft[0].occurred_at).getFullYear() : new Date().getFullYear();
@@ -1004,7 +1019,7 @@ async function loadRef() {
   S.bal = new Map(b.map(x => [x.id, Number(x.balance)]));
   S.cats = c; S.catMap = new Map(c.map(x => [x.id, x]));
   S.cps = p; S.cpMap = new Map(p.map(x => [x.id, x]));
-  S.cpBal = pb;
+  S.cpBal = pb; return true;
 }
 
 /* ---------- shell ---------- */
@@ -1068,7 +1083,7 @@ async function refresh() {
   try { await ({ proj: () => viewNamed('proj'), payee: () => viewNamed('payee'), flow: viewFlow, accts: viewAccts, loans: viewLoans, invest: viewInvest, report: viewReport }[S.view])(); }
   catch (e) { fail(e); }
 }
-async function reloadAll() { await loadRef(); await refresh(); }
+async function reloadAll() { if(await loadRef()) await refresh(); }
 
 const PREF_KEYS = [
   ['expense', '支出', a => !isInv(a)], ['income', '收入', a => !isInv(a)],
@@ -1172,9 +1187,12 @@ function openMe() {
 /* ---------- 帳本 ---------- */
 async function switchLedger(id) {
   const L = S.ledgers.find(l => l.id === id); if (!L) return;
+  const turn=++ledgerEpoch;
+  S.sel.clear();
   S.ledger = L; LS.set('ledger', id);
   Object.assign(S, { ah: {}, cardK: {}, rcR: {}, q: '', ft: [] }); LS.set('flowTags', []);
-  closeAllSheets(); await loadRef(); renderShell(); toast(`已切換到「${L.name}」`);
+  closeAllSheets(); const app=$('#app'); app.inert=true; app.style.visibility='hidden';
+  try { if(await loadRef()) { renderShell(); app.inert=false; app.style.visibility=''; toast(`已切換到「${L.name}」`); } } catch(e) { if(turn===ledgerEpoch && S.ledger?.id===id){ app.inert=false; app.style.visibility=''; app.innerHTML='<div class="card">帳本載入失敗。<button onclick="location.reload()">重新載入</button></div>'; } fail(e); }
 }
 async function reloadLedgers() { await ensureLedger(); }
 const SHRIMP_WRITE = 'data:image/webp;base64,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';   // 記一筆蝦蝦（內嵌，不用另外上傳圖檔）
@@ -1280,11 +1298,12 @@ function recurDesc(r) {
   return `${when}・${recurDetail(r)}`;
 }
 // 標記某一天已處理（記入或略過），連續處理完的往前推進 done_until
-async function recurHandle(r, d) {
+async function recurHandle(r, d, row=null) {
   const h = new Set([...(r.handled || []), d]); let done = r.done_until;
   for (const x of recurDates(r, recurFrom(r), ymd(new Date()))) { if (!h.has(x)) break; done = x; h.delete(x); }
   const handled = [...h].filter(x => !done || x > done).sort();
-  const { error } = await sb.from('recurring').update({ done_until: done, handled }).eq('id', r.id); if (error) throw error;
+  const result=DEMO?await sb.from('recurring').update({done_until:done,handled}).eq('id',r.id):await sb.rpc('confirm_recurring_atomic',{p_ledger:S.ledger.id,p_id:r.id,p_date:d,p_expected_done:r.done_until??null,p_expected_handled:r.handled||[],p_done:done,p_handled:handled,p_row:row}); if(result.error) throw result.error;
+  if(!DEMO && result.data===false){await reloadAll();throw new Error('這一期已處理，已重新載入');}
   r.done_until = done; r.handled = handled;
 }
 function recurRow(r, d, amount) {
@@ -1312,8 +1331,8 @@ function openRecurDue() {
     const doOne = async (i, skip) => {
       const { r, d } = items[i], el = $(`[data-i="${i}"]`, root), amt = parseFloat($('input', el).value.replace(/,/g, ''));
       if (!skip && !(amt > 0)) { toast('請輸入金額'); return false; }
-      if (!skip) { const { error } = await sb.from('transactions').insert(recurRow(r, d, amt)); if (error) throw error; }
-      await recurHandle(r, d); el.remove(); return true;
+      if (DEMO && !skip) { const { error } = await sb.from('transactions').insert(recurRow(r, d, amt)); if (error) throw error; }
+      await recurHandle(r, d, skip?null:recurRow(r,d,amt)); el.remove(); return true;
     };
     const after = async msg => { await reloadAll(); toast(msg); if (!$('[data-i]', root)) openRecurDue(); };
     $$('[data-ok]', root).forEach(b => b.onclick = async () => { b.disabled = true; try { if (await doOne(+b.dataset.ok)) await after('已記入'); else b.disabled = false; } catch (e) { b.disabled = false; fail(e); } });
@@ -1736,6 +1755,7 @@ function flowCatOptions(sel) {
   return `<option value="">全部分類</option>${grp('expense', '支出分類')}${grp('income', '收入分類')}`;
 }
 async function viewFlow() {
+  const viewLedger=ledgerEpoch;
   const v = $('#view'), L = S.ledger.id, m = S.month;
   const label = `${m.getFullYear()} 年 ${m.getMonth() + 1} 月`;
   S.fm ??= LS.get('flowMode', 'month'); S.fr ??= LS.get('flowRange', { pre: '3m' }); S.flowShow ??= 300;
@@ -1790,7 +1810,7 @@ async function viewFlow() {
       q = applyTags(q, S.ft);
       return q.order('occurred_at', { ascending: false }).order('id', { ascending: false });
     });
-    if (!$('#sum')) return;
+    if(ledgerEpoch!==viewLedger || !$('#sum')) return;
     const tot = {};
     for (const t of txs) {
       if (t.kind !== 'expense' && t.kind !== 'income') continue;
@@ -1801,6 +1821,7 @@ async function viewFlow() {
     const others = Object.entries(tot).filter(([c]) => c !== 'TWD');
     $('#sumx').textContent = others.length ? '外幣另計：' + others.map(([c, x]) => `${c} 支出 ${nf.format(x.e)}${x.i ? ' / 收入 ' + nf.format(x.i) : ''}`).join('，') : '';
   }
+  if(ledgerEpoch!==viewLedger) return;
   const box = $('#days');
   if (!box) return;
   if (!txs.length) { box.innerHTML = `<div class="card empty">${S.q || S.ft.length ? '找不到符合的紀錄。' : rangeMode ? ill('empty-jar') + '這段期間沒有紀錄。' : ill('empty-jar') + '這個月還沒有紀錄，來記第一筆吧！'}</div>`; return; }
@@ -2132,6 +2153,7 @@ function bindAccountTabs(root) {
   $$('[data-account-tab]', root).forEach(b => b.onclick = () => { if (S.view !== b.dataset.accountTab) go(b.dataset.accountTab); });
 }
 async function viewAccts() {
+  const viewLedger=ledgerEpoch;
   const v = $('#view');
   const net = {};
   for (const a of S.accts) { if (a.hidden) continue; const b = S.bal.get(a.id) || 0; net[a.currency] = (net[a.currency] || 0) + b; }
@@ -2569,6 +2591,7 @@ function cpSummary() {
   return per;
 }
 async function viewLoans() {
+  const viewLedger=ledgerEpoch;
   const v = $('#view');
   const per = cpSummary();
   let owedMe = 0, iOwe = 0;
@@ -2603,7 +2626,7 @@ async function viewLoans() {
   const r = await visibleLedger(sb.from('transactions').select(TX_COLS, { count: 'exact' }).eq('ledger_id', S.ledger.id)).is('counterparty_id', null)
     .or(`account_id.in.(${debtIds}),to_account_id.in.(${debtIds})`).order('occurred_at', { ascending: false }).limit(300);
   if (r.error) throw r.error;
-  if (S.view !== 'loans' || !r.data.length) return;
+  if (viewLedger!==ledgerEpoch || S.view !== 'loans' || !r.data.length) return;
   const box = $('#unassigned');
   if (!box) return;
   box.style.cssText = 'display:flex;flex-direction:column;gap:8px';
@@ -2758,13 +2781,15 @@ async function openPerson(id) {
 const FX_WIN = 180 * 864e5;
 const fxNum = v => parseFloat(String(v ?? '').replace(/,/g, ''));
 async function fxLoad(force) {
+  const fxLedger=S.ledger.id;
   if (S.fx && !force && S.fx.lid === S.ledger.id && Date.now() - S.fx.at < 60000) return S.fx;
   const ids = S.accts.filter(a => (a.currency || 'TWD') !== 'TWD').map(a => a.id), ex = [];
   const [rows, cards] = await Promise.all([
-    !ids.length ? [] : fetchAll(() => sb.from('transactions').select('occurred_at,account_id,to_account_id,amount,to_amount,trade_side').eq('ledger_id', S.ledger.id)
+    !ids.length ? [] : fetchAll(() => sb.from('transactions').select('occurred_at,account_id,to_account_id,amount,to_amount,trade_side').eq('ledger_id', fxLedger)
       .eq('kind', 'transfer').not('to_amount', 'is', null).or(`account_id.in.(${ids}),to_account_id.in.(${ids})`).order('id')),
-    !S.fxReady ? [] : fetchAll(() => sb.from('transactions').select('occurred_at,account_id,amount,fx_currency,fx_amount').eq('ledger_id', S.ledger.id).not('fx_amount', 'is', null).order('id')),
+    !S.fxReady ? [] : fetchAll(() => sb.from('transactions').select('occurred_at,account_id,amount,fx_currency,fx_amount').eq('ledger_id', fxLedger).not('fx_amount', 'is', null).order('id')),
   ]);
+  if(S.ledger.id!==fxLedger) throw new Error('帳本已切換');
   for (const t of rows) {
     const A = acct(t.account_id), B = acct(t.to_account_id); if (!A || !B || t.trade_side || isDebt(A) || isDebt(B)) continue;
     const ca = A.currency || 'TWD', cb = B.currency || 'TWD', a = +t.amount, b = +t.to_amount;
@@ -2954,9 +2979,11 @@ function bindNamedList(k, root) {
 }
 // 電腦版左側選單：主畫面列清單，點了在右側看明細
 async function viewNamed(k) {
+  const viewLedger=ledgerEpoch;
   const v = $('#view'), N = NL[k];
   v.innerHTML = `<div style="display:flex;justify-content:flex-end">${S.nlReady ? `<button class="btn small" id="nladd">＋ 新增${N.label}</button>` : ''}</div><div id="nlbox"><div class="spinner">載入中…</div></div>`;
   const st = S.nlReady ? await namedStats(k) : new Map();
+  if(ledgerEpoch!==viewLedger) return;
   const box = $('#nlbox'); if (!box || S.view !== k) return;
   box.innerHTML = namedListHtml(k, st, false); box.style.cssText = 'display:flex;flex-direction:column;gap:10px';
   bindNamedList(k, v);
@@ -3136,6 +3163,7 @@ function editNamed(k, id) {
 // 投資類收支：分類勾了「計入投資收支」，或是連到投資帳戶的配息（損益表和投資收支共用這個判斷）
 const isInvTx = t => !!S.catMap.get(t.category_id)?.is_investment || (t.kind === 'income' && isInv(acct(t.to_account_id)));
 async function viewPL() {
+  const viewLedger=ledgerEpoch;
   const v = $('#view'), L = S.ledger.id, cur = repCur(), P = periodOf(), { pStart, pEnd, tStart, tEnd, yearMode } = P, ALL = cur === 'ALL', mc = ALL ? 'TWD' : cur;
   v.innerHTML = `${reportHeader(P)}
     <div class="card" id="stmt"><div class="spinner">計算中…</div></div>
@@ -3148,6 +3176,7 @@ async function viewPL() {
     fetchAll(() => sb.from('transactions').select('occurred_at,account_id,amount,to_amount').eq('ledger_id', L)
       .eq('trade_side', 'sell').gte('occurred_at', tStart.toISOString()).lt('occurred_at', tEnd.toISOString()).order('id')),
   ]);
+  if(ledgerEpoch!==viewLedger) return;
   if (ALL) await fxLoad();
   // 全部幣別：每筆依當時的匯率換成台幣；沒有匯率的幣別先略過並提示
   const miss = new Set(), X = (t, val = +t.amount) => { if (!ALL) return val; const r = fxT(t, val); if (r == null) { miss.add(acct(t.account_id)?.currency || 'TWD'); return 0; } return r; };
@@ -3198,6 +3227,7 @@ async function viewPL() {
 
 // 投資收支：投資帳戶上「計入投資」分類的收入／支出 + 買賣已實現損益；投入／取回另列
 async function viewInvReport() {
+  const viewLedger=ledgerEpoch;
   const v = $('#view'), L = S.ledger.id, cur = repCur(), P = periodOf(), { pStart, pEnd, tStart, tEnd, months } = P;
   v.innerHTML = `${reportHeader(P)}
     <div class="card" id="invsum2"><div class="spinner">計算中…</div></div>
@@ -3215,6 +3245,7 @@ async function viewInvReport() {
     !invIds.length ? [] : fetchAll(() => range(sb.from('transactions').select('occurred_at,account_id,to_account_id,amount,to_amount').eq('ledger_id', L).eq('kind', 'transfer')
       .or(`account_id.in.(${invIds}),to_account_id.in.(${invIds})`))),
   ]);
+  if(ledgerEpoch!==viewLedger) return;
   const tw = id => (acct(id)?.currency || 'TWD') === cur;
   const inP = t => { const d = new Date(t.occurred_at); return d >= pStart && d < pEnd; };
   const mIdx = t => { const d = new Date(t.occurred_at); return months.findIndex(mm => d >= mm && d < addMonths(mm, 1)); };
@@ -3309,6 +3340,7 @@ function posLine(id, cur) {
   return `<div class="extra">${parts.join('　')}</div>`;
 }
 async function viewInvest() {
+  const viewLedger=ledgerEpoch;
   const v = $('#view'), L = S.ledger.id, yStart = new Date(new Date().getFullYear(), 0, 1);
   const invs = S.accts.filter(a => isInv(a) && !a.hidden).map(a => ({ a, cost: S.bal.get(a.id) || 0, p: S.pos.get(a.id) || {} }));
   const held = invs.filter(x => S.invAll || Math.abs(x.cost) >= 0.005 || x.p.shares > 0);
@@ -3334,6 +3366,7 @@ async function viewInvest() {
     fetchAll(() => sb.from('transactions').select('account_id,amount,to_amount').eq('ledger_id', L).eq('trade_side', 'sell').gte('occurred_at', yStart.toISOString()).order('id')),
     sb.from('transactions').select(TX_COLS).eq('ledger_id', L).in('trade_side', ['buy', 'sell']).order('occurred_at', { ascending: false }).limit(30),
   ]);
+  if(ledgerEpoch!==viewLedger) return;
   if (recent.error) throw recent.error;
   const y = ytd.filter(t => (acct(t.account_id)?.currency || 'TWD') === 'TWD').reduce((s, t) => s + ((t.to_amount ?? t.amount) - t.amount), 0);
   const ye = $('#ytd'); if (ye) { ye.textContent = money(y, 'TWD', true); ye.className = 'num bigtotal ' + (y >= 0 ? 'inc' : 'exp'); }
@@ -3532,10 +3565,11 @@ function cpOptions(selected, includeHidden = true) { return `<option value="">�
 function defaultDebt(type, cur) { const l = S.accts.filter(a => a.account_type === type); return (l.find(a => a.currency === cur) || l[0])?.id; }
 // 分攤用：一定要同幣別的應收／應付帳戶；沒有就自動建一個「應收款項（VND）」
 async function debtFor(type, cur) {
+  const turn=ledgerEpoch;
   const l = S.accts.filter(a => a.account_type === type);
   const hit = l.find(a => a.currency === cur && !a.hidden) || l.find(a => a.currency === cur); if (hit) return hit.id;
   const r = await sb.from('accounts').insert({ ledger_id: S.ledger.id, name: `${type === 'receivable' ? '應收款項' : '應付款項'}（${cur}）`, account_type: type, nature: natureOf(type), currency: cur, sort_order: nextSort(groupAccts(groupTypes(type))) }).select().single();
-  if (r.error) throw r.error; S.accts.push(r.data); S.acctMap.set(r.data.id, r.data); toast(`已建立「${r.data.name}」帳戶`); return r.data.id;
+  if(turn!==ledgerEpoch) throw new Error('帳本已切換'); if (r.error) throw r.error; S.accts.push(r.data); S.acctMap.set(r.data.id, r.data); toast(`已建立「${r.data.name}」帳戶`); return r.data.id;
 }
 
 function journalOptions(selected) {
@@ -3700,7 +3734,11 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
   const offerFeeDefault = () => !tx && !validFeeCat(S.prefs?.fee_category_id);
   const feeBlock = () => `<div class="field"><label>附加手續費（${esc(acct(+st.acc)?.currency||'TWD')}）</label><input id="fextra" inputmode="decimal" value="${esc(st.extraFee)}" placeholder="選填，另記手續費"><span class="hint" id="fextrasum"></span></div><div class="field" id="fextraCatBox" ${Number(st.extraFee)>0?'':'hidden'}><label for="fextraCat">手續費分類</label><select id="fextraCat">${feeCatOptions(st.extraCat,st.extraOld && +st.extraCat===st.extraOriginalCat)}</select><span class="hint">可在設定 › 記帳預設指定預設分類；單筆修改不影響預設。</span>${offerFeeDefault()?`<label class="toggle"><input type="checkbox" id="fextraDefault" ${st.extraSetDefault?'checked':''}> 設為預設手續費分類</label><span class="hint">交易儲存成功後同步至記帳預設。</span>`:''}</div>${st.split?`<div class="field"><label>手續費分攤</label><select id="fextraMode">${[['same','沿用原交易比例'],['self','自己負擔'],['custom','自訂分攤']].map(([v,n])=>`<option value="${v}" ${st.extraMode===v?'selected':''}>${n}</option>`).join('')}</select></div>${st.extraMode==='custom'?`<div class="field"><label>自訂方式</label><div class="seg">${[['ratio','比例 %'],['custom','自訂金額']].map(([v,n])=>`<button type="button" data-extra-share="${v}" aria-pressed="${st.extraShare===v}">${n}</button>`).join('')}</div></div>`+splitKeys().map(k=>`<div class="field"><label>${esc(personName(k))} ${st.extraShare==='ratio'?'比例 %':'負擔金額'}</label><input inputmode="decimal" data-extra-person="${k}" value="${esc(st.extraValues[k]??0)}"></div>`).join('')+'<div class="hint" id="fextraPartsSum"></div>':''}`:''}`;
   const loadFee = async id => { const r=await sb.from('transactions').select(TX_COLS).eq('ledger_id',S.ledger.id).eq('parent_transaction_id',id); if(r.error)throw r.error; const f=r.data.find(t=>t.kind==='expense'); if(f){st.extraOld=true;st.extraCat=f.category_id;st.extraOriginalCat=f.category_id;st.extraFee=String(f.split_total??f.amount);st.extraMode=f.fee_split_mode||'same';st.extraValues=f.split_details?.values||{};st.extraShare=f.split_details?.method==='custom'?'custom':'ratio';} };
-  const saveLinked = async (rows, fees) => { const r=await sb.rpc('save_linked_expense',{p_ledger:S.ledger.id,p_old:tx?.id??null,p_rows:rows,p_fees:fees});if(r.error)throw r.error;
+  let requestId=newId(); const formEpoch=ledgerEpoch, formLedger=S.ledger.id;
+  const saveLinked = async (rows, fees, rule=null) => {
+    if(formEpoch!==ledgerEpoch || S.ledger?.id!==formLedger) throw new Error('帳本已切換，請重新開啟表單');
+    const r=await sb.rpc(DEMO?'save_linked_expense':'save_transaction_atomic',{p_ledger:S.ledger.id,p_old:tx?.id??null,p_rows:rows,p_fees:fees,...(DEMO?{}:{p_rule:rule,p_request:requestId})});if(r.error)throw r.error;
+    if(formEpoch!==ledgerEpoch) throw new Error('原帳本已儲存');
     if(fees.length && offerFeeDefault() && st.extraSetDefault && validFeeCat(st.extraCat)) {
       try { await savePrefs({fee_category_id: +st.extraCat}); }
       catch(e) { st.extraPrefFailed = true; }
@@ -4027,7 +4065,7 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
       Object.assign(st, { amount: '', to_amount: '', memo: '', memo2: '', memo2Touched: false, split: false, splitPeople: [], splitPayerId: 'me', splitPayer: 'me', splitShare: 'half', splitValues: {}, mine: '', payee: '', project: '', payeeNew: '', projectNew: '', more: false,
         qty: '', price: '', fee: '', tax: '', total: '', cost: '', feeTouched: false, taxTouched: false, totalTouched: false, costTouched: false, fromTotal: false, stock: '', hold: null, posted: '' });
       Object.assign(st,{extraFee:'',extraMode:'same',extraValues:{},extraShare:'ratio',extraOld:false,extraCat:validFeeCat(S.prefs?.fee_category_id),extraOriginalCat:null,extraSetDefault:true});
-      if (st.rec) st.rec.on = false;
+      requestId=newId(); if (st.rec) st.rec.on = false;
       const n = toLocalInput(new Date()); st.time = n.slice(11);
       render(); toast(msg + '，可以繼續記下一筆', 2500);
       setTimeout(() => { const a = g('famt') || g('fqty'); if (a) a.focus(); }, 60);
@@ -4071,7 +4109,7 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
             const others=parts.filter(p=>p.person_id!==null&&p.amount>0);
             if(others.length){const recv=await debtFor('receivable',A.currency);for(const p of others)rows.push({...base,...fxPart(p.amount),kind:'transfer',account_id:A.id,to_account_id:recv,to_amount:p.amount,amount:p.amount,counterparty_id:p.person_id,memo:(st.memo2Touched?st.memo2:row.memo)||row.memo});}
           }else{const pay=await debtFor('payable',A.currency);rows.push({...base,kind:'expense',account_id:pay,amount:mine,counterparty_id:payer,split_total:total,split_details:details});}
-          // 先寫入新的，成功後才刪舊的：中途失敗頂多多一份，不會整筆消失
+          // 分攤與手續費由同一筆資料庫交易處理
           await saveLinked(rows,await buildFees(base,parts,payer));
           LS.set('splitCp', parts.find(p=>p.person_id!==null)?.person_id);
           if (st.splitPayer === 'me') { const last = LS.get('last', {}); last.expense = +st.acc; LS.set('last', last); }
@@ -4142,6 +4180,18 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
         if (!(st.mode === 'invest' && st.side === 'day') && st.mode !== 'other') row.day_trade = false;
         if (st.mode !== 'other') row.posted_on = cardIn() && st.posted && st.posted !== st.when ? st.posted : null;
         if (S.fxReady && st.mode !== 'other') Object.assign(row, fxOK && st.mode === 'expense' ? { fx_currency: st.fxCur, fx_amount: fxA } : { fx_currency: null, fx_amount: null });
+        let rule=null;
+        if(wantRec){
+          const inv=row.trade_side==='buy';
+          if(row.kind==='transfer' && acct(row.to_account_id)?.currency!==acct(row.account_id)?.currency) toast('兩個帳戶幣別不同，沒有建立定期紀錄。');
+          else {
+            rule = { ledger_id: S.ledger.id, name: st.rec.name.trim(), kind: inv ? 'invest' : row.kind, account_id: row.account_id,
+              to_account_id: row.kind === 'transfer' || row.kind === 'income' ? row.to_account_id : null, category_id: row.kind === 'expense' || row.kind === 'income' ? row.category_id : null,
+              amount: row.amount, memo: row.memo, ...recurSchedRow(st.rec), active: true, done_until: recDone(st.rec) };
+          }
+        }
+        if(st.mode!=='expense' && st.extraOld) throw new Error('請先取消手續費再變更交易類型。');
+        if(DEMO){
         let r;
         if ((st.mode==='expense' && String(st.extraFee).trim()) || st.extraOld) { if(st.mode!=='expense' && st.extraOld) throw new Error('請先取消手續費再變更交易類型。'); await saveLinked([{...row,ledger_id:S.ledger.id}],await buildFees(row,[{person_id:null,amount:amt}],null)); r={}; }
         else if (tx?.split_id) {   // 原本是分攤，改成一般紀錄：整組換成這一筆
@@ -4158,6 +4208,11 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
               amount: row.amount, memo: row.memo, ...recurSchedRow(st.rec), active: true, done_until: recDone(st.rec) };
             const x = await sb.from('recurring').insert(rule); if (x.error) throw new Error('紀錄已儲存，但定期紀錄沒建立成功：' + x.error.message);
           }
+        }
+        }else{
+          const clean=tx?.split_id?{...row,split_id:null,split_total:null,split_details:null}:row;
+          const fees=st.mode==='expense'?await buildFees(row,[{person_id:null,amount:amt}],null):[];
+          await saveLinked([clean],fees,rule);
         }
         const last = LS.get('last', {});
         if (st.mode === 'loan') last.loan = +st.my; else if (st.mode === 'transfer') last.transfer = +st.from; else if (st.mode === 'invest') last.invest = +st.cash;
@@ -4213,12 +4268,12 @@ async function reachable() {
   } catch { return false; }
 }
 async function onSession(session) {
-  if (!session) { S.user = null; booted = null; renderLogin(); return; }
+  if (!session) { ++ledgerEpoch; ++refEpoch; S.ledger=null; $('#app').inert=false; $('#app').style.visibility=''; S.user = null; booted = null; renderLogin(); return; }
   if (booted === session.user.id) return;
-  booted = session.user.id; S.user = session.user;
+  const bootTurn=++ledgerEpoch; booted = session.user.id; S.user = session.user;
   $('#app').innerHTML = '<div class="spinner">載入帳本…</div>';
-  try { await ensureLedger(); LS.set('ledger', S.ledger.id); await loadRef(); renderShell(); }
-  catch (e) { fail(e); $('#app').innerHTML = `<div class="login"><h1>載入失敗</h1><p>${esc(e.message || e)}</p><button class="btn" onclick="location.reload()">重試</button></div>`; }
+  try { await ensureLedger(); if(bootTurn!==ledgerEpoch)return; LS.set('ledger', S.ledger.id); if(await loadRef())renderShell(); }
+  catch (e) { if(bootTurn!==ledgerEpoch)return; fail(e); $('#app').innerHTML = `<div class="login"><h1>載入失敗</h1><p>${esc(e.message || e)}</p><button class="btn" onclick="location.reload()">重試</button></div>`; }
 }
 (async function boot() {
   if (location.hash === '#demo') return startDemo(false);
