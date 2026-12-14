@@ -519,6 +519,7 @@ function demoSeed() {
   const cloth = cat('衣服飾品', 'expense'), clothes = cat('衣服褲子', 'expense', cloth); cat('化妝飾品', 'expense', cloth);
   const inc = cat('收入', 'income'), salary = cat('工資收入', 'income', inc); cat('獎金收入', 'income', inc);
   const invInc = cat('投資收入', 'income', inc, true), interest = cat('利息收入', 'income', inc, true);
+  const feeTop=cat('財務支出','expense'), feeSub=cat('金融手續','expense',feeTop);
   const finx = cat('金融保險', 'expense'), invLoss = cat('投資虧損', 'expense', finx, true), bankFee = cat('銀行手續', 'expense', finx, true);
   const oth = cat('其他收入', 'income'), cashback = cat('信用卡回饋', 'income', oth);
   const counterparties = ['小美', '阿凱', '室友'].map((name, i) => ({ id: i + 1, ledger_id: L, name, memo: null, hidden: false, sort_order: null }));
@@ -705,7 +706,7 @@ function makeDemo(empty = false) {
         if (this.t === 'accounts' && gone.some(a => db.transactions.some(t => t.account_id === a.id || t.to_account_id === a.id))) return fk;
         const nk = { payees: 'payee_id', projects: 'project_id' }[this.t]; if (nk) for (const t of db.transactions) if (gone.some(x => x.id === t[nk])) t[nk] = null;
         if (this.t === 'categories' && gone.some(c => db.transactions.some(t => t.category_id === c.id) || db.categories.some(k => k.parent_id === c.id))) return fk;
-        db[this.t] = table.filter(r => !match(r)); return { data: null, error: null };
+        db[this.t] = table.filter(r => !match(r) && !(this.t==='transactions' && gone.some(x=>x.id===r.parent_transaction_id))); return { data: null, error: null };
       }
       let rows = (views[this.t] ? views[this.t]() : table).filter(match).map(r => ({ ...r }));
       for (const [k, asc] of [...this.ord].reverse()) rows.sort((a, b) => { const x = a[k], y = b[k]; if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * (asc ? 1 : -1); });
@@ -720,6 +721,7 @@ function makeDemo(empty = false) {
     demo: true, session,
     from: t => new Q(t),
     rpc: async (fn, args = {}) => {
+      if(fn==='save_linked_expense'){const old=db.transactions.find(t=>t.id===args.p_old);const gone=db.transactions.filter(t=>old&&(t.id===old.id||(old.split_id&&t.split_id===old.split_id))).map(t=>t.id);const a=new Q('transactions').insert(args.p_rows).select().exec();if(a.error)return a;const parent=a.data[0].id;const b=new Q('transactions').insert(args.p_fees.map(t=>({...t,parent_transaction_id:parent,is_fee:true}))).exec();if(b.error)return b;db.transactions=db.transactions.filter(t=>!gone.includes(t.id)&&!gone.includes(t.parent_transaction_id));return {data:parent,error:null};}
       if (fn === 'reorder_items') args.p_ids.forEach((id, i) => { const r = db[args.p_table].find(x => x.id === id); if (r) r.sort_order = i + 1; });
       if (fn === 'create_ledger') {
         const lid = 'demo-' + Date.now(), nid = t => Math.max(0, ...db[t].map(x => x.id)) + 1;
@@ -823,7 +825,7 @@ async function resolveNamed(k, name) {
   if (error) throw error;
   S.nl[k].push(data); S.nlMap[k].set(data.id, data); return data.id;
 }
-let TX_COLS = 'id,kind,occurred_at,posted_on,post_date,day_trade,account_id,to_account_id,amount,to_amount,category_id,memo,counterparty_id,quantity,unit_price,fee,tax,trade_side,split_id,split_total,split_details';
+let TX_COLS = 'id,kind,occurred_at,posted_on,post_date,day_trade,account_id,to_account_id,amount,to_amount,category_id,memo,counterparty_id,quantity,unit_price,fee,tax,trade_side,split_id,split_total,split_details,parent_transaction_id,is_fee,fee_split_mode';
 const TX_BASE = TX_COLS;
 const INV_TYPES = ['stock', 'fund', 'investment'];
 const isInv = a => a && INV_TYPES.includes(a.account_type);
@@ -968,7 +970,7 @@ async function loadRef() {
     sb.from('projects').select('*').eq('ledger_id', L).order('sort_order', { nullsFirst: false }).order('name'),
     sb.from('counterparty_balances').select('id,currency,balance,tx_count,last_at').eq('ledger_id', L),
     sb.from('investment_positions').select('id,cost,shares,realized,trades,last_trade').eq('ledger_id', L),
-    sb.from('member_prefs').select('prefs').eq('ledger_id', L),
+    sb.from('member_prefs').select('prefs').eq('ledger_id', L).eq('user_id', S.user.id),
     sb.from('recurring').select('*').eq('ledger_id', L).order('id'),
     sb.from('transactions').select('occurred_at').eq('ledger_id', L).order('occurred_at').limit(1),
     sb.from('transactions').select('fx_amount').eq('ledger_id', L).limit(1),
@@ -1066,12 +1068,18 @@ const PREF_KEYS = [
 async function savePrefs(patch) {
   const prefs = { ...(S.prefs || {}), ...patch };
   for (const k in prefs) if (prefs[k] == null) delete prefs[k];
-  const q = S.prefsSaved ? sb.from('member_prefs').update({ prefs, updated_at: new Date().toISOString() }).eq('ledger_id', S.ledger.id)
+  const q = S.prefsSaved ? sb.from('member_prefs').update({ prefs, updated_at: new Date().toISOString() }).eq('ledger_id', S.ledger.id).eq('user_id', S.user.id)
                          : sb.from('member_prefs').insert({ ledger_id: S.ledger.id, prefs, ...(DEMO ? { user_id: 'demo' } : {}) });
   const { error } = await q; if (error) throw error;
   S.prefs = prefs; S.prefsSaved = true;
 }
 const prefAcct = k => { const id = S.prefs?.[k]; const a = id && acct(id); return a && !a.hidden ? id : null; };
+const validFeeCat = id => { const c=S.catMap.get(+id); return c && c.kind==='expense' && !c.hidden && (!c.parent_id || (S.catMap.has(c.parent_id) && !S.catMap.get(c.parent_id).hidden)) ? c.id : null; };
+function feeCatOptions(id, historical=false) {
+  const selected=+id||null;
+  const list=S.cats.filter(c=>validFeeCat(c.id) || (historical && c.id===selected && c.kind==='expense'));
+  return '<option value="">（請選擇支出分類）</option>'+list.map(c=>`<option value="${c.id}" ${c.id===selected?'selected':''}>${esc((c.parent_id ? (S.catMap.get(c.parent_id)?.name||'')+' › ' : '')+c.name+(validFeeCat(c.id)?'':'（已隱藏）'))}</option>`).join('');
+}
 function openPrefs() {
   asPage('prefs', openPrefs);
   openSheet(`<div class="sheethead"><h2>記帳預設</h2><button class="iconbtn" data-close aria-label="關閉">✕</button></div>
@@ -1079,6 +1087,7 @@ function openPrefs() {
       <div class="field"><label for="pf_tab">打開記一筆時的分頁</label><select id="pf_tab">${[['', '支出（預設）'], ['income', '收入'], ['transfer', '轉帳'], ['invest', '投資'], ['loan', '借貸']].map(([v, n]) => `<option value="${v}" ${(S.prefs?.tab || '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
       <div class="sectionhead" style="padding:4px 0 0"><h2>預設分類</h2></div>
       ${[['expense', '支出'], ['income', '收入']].map(([k, n]) => { const cur = S.prefs?.['cat_' + k]; return `<div class="field"><label for="pf_cat_${k}">${n}</label><select id="pf_cat_${k}" data-pk="cat_${k}"><option value="" ${cur ? '' : 'selected'}>（清單的第一個分類）</option>${catOptions(k, cur && S.catMap.has(cur) ? cur : '__none')}</select></div>`; }).join('')}
+      <div class="field"><label for="pf_fee_category">附加手續費</label><select id="pf_fee_category" data-pk="fee_category_id">${feeCatOptions(validFeeCat(S.prefs?.fee_category_id))}</select><span class="hint">僅適用於目前帳本及登入使用者；單筆記帳仍可修改分類。</span></div>
       <div class="sectionhead" style="padding:4px 0 0"><h2>預設帳戶</h2></div>
       ${PREF_KEYS.map(([k, n, f]) => `<div class="field"><label for="pf_${k}">${n}</label><select id="pf_${k}" data-pk="${k}"><option value="">（沿用上次）</option>${acctOptions(f, prefAcct(k))}</select></div>`).join('')}
     </div>`, root => {
@@ -3548,6 +3557,7 @@ function mapJournal(dr, cr, amt) {
 }
 
 function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLink, cat, memo, amount: amt0, date: date0, copy = false, toId, asBuy = false } = {}) {
+  if(tx?.is_fee && tx.parent_transaction_id){ sb.from('transactions').select(TX_COLS).eq('ledger_id',S.ledger.id).eq('id',tx.parent_transaction_id).single().then(r=>r.error?fail(r.error):openForm({tx:r.data})); return; }
   const src = tx;   // 複製時：用原紀錄填表，但存成一筆新的
   const st = { mode: mode || (!tx && S.prefs?.tab) || 'expense', amount: amt0 || '', to_amount: '', when: date0 || toLocalInput(new Date()).slice(0, 10), time: toLocalInput(new Date()).slice(11), memo: memo || '', cat: cat ?? null, invLink: invLink ?? null, fromTotal: false, acc: null, from: null, to: null,
                lt: lt0 || 'lend', cp: cpId ?? null, my: null, debt: null, dr: '', cr: '',
@@ -3647,6 +3657,32 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
     const ok=valid && (method !== 'ratio' || Math.abs(sum-100)<1e-7) && amounts.reduce((a,b)=>a+b,0)===cents;
     return {total:cents/100,mine:amounts[0]/100,parts:keys.map((k,i)=>({person_id:k==='me'?null:+k,amount:amounts[i]/100})),ok};
   };
+  st.extraFee = ''; st.extraMode = 'same'; st.extraValues = {}; st.extraShare = 'ratio'; st.extraOld = false; st.extraCat = validFeeCat(S.prefs?.fee_category_id); st.extraOriginalCat = null; st.extraSetDefault = true;
+  const feeCategory = () => S.catMap.get(validFeeCat(st.extraCat) || (st.extraOld && +st.extraCat===st.extraOriginalCat && S.catMap.get(+st.extraCat)?.kind==='expense' ? +st.extraCat : null));
+  const offerFeeDefault = () => !tx && !validFeeCat(S.prefs?.fee_category_id);
+  const feeBlock = () => `<div class="field"><label>附加手續費（${esc(acct(+st.acc)?.currency||'TWD')}）</label><input id="fextra" inputmode="decimal" value="${esc(st.extraFee)}" placeholder="選填，另記手續費"><span class="hint" id="fextrasum"></span></div><div class="field" id="fextraCatBox" ${Number(st.extraFee)>0?'':'hidden'}><label for="fextraCat">手續費分類</label><select id="fextraCat">${feeCatOptions(st.extraCat,st.extraOld && +st.extraCat===st.extraOriginalCat)}</select><span class="hint">可在設定 › 記帳預設指定預設分類；單筆修改不影響預設。</span>${offerFeeDefault()?`<label class="toggle"><input type="checkbox" id="fextraDefault" ${st.extraSetDefault?'checked':''}> 設為預設手續費分類</label><span class="hint">交易儲存成功後同步至記帳預設。</span>`:''}</div>${st.split?`<div class="field"><label>手續費分攤</label><select id="fextraMode">${[['same','沿用原交易比例'],['self','自己負擔'],['custom','自訂分攤']].map(([v,n])=>`<option value="${v}" ${st.extraMode===v?'selected':''}>${n}</option>`).join('')}</select></div>${st.extraMode==='custom'?`<div class="field"><label>自訂方式</label><div class="seg">${[['ratio','比例 %'],['custom','自訂金額']].map(([v,n])=>`<button type="button" data-extra-share="${v}" aria-pressed="${st.extraShare===v}">${n}</button>`).join('')}</div></div>`+splitKeys().map(k=>`<div class="field"><label>${esc(personName(k))} ${st.extraShare==='ratio'?'比例 %':'負擔金額'}</label><input inputmode="decimal" data-extra-person="${k}" value="${esc(st.extraValues[k]??0)}"></div>`).join('')+'<div class="hint" id="fextraPartsSum"></div>':''}`:''}`;
+  const loadFee = async id => { const r=await sb.from('transactions').select(TX_COLS).eq('ledger_id',S.ledger.id).eq('parent_transaction_id',id); if(r.error)throw r.error; const f=r.data.find(t=>t.kind==='expense'); if(f){st.extraOld=true;st.extraCat=f.category_id;st.extraOriginalCat=f.category_id;st.extraFee=String(f.split_total??f.amount);st.extraMode=f.fee_split_mode||'same';st.extraValues=f.split_details?.values||{};st.extraShare=f.split_details?.method==='custom'?'custom':'ratio';} };
+  const saveLinked = async (rows, fees) => { const r=await sb.rpc('save_linked_expense',{p_ledger:S.ledger.id,p_old:tx?.id??null,p_rows:rows,p_fees:fees});if(r.error)throw r.error;
+    if(fees.length && offerFeeDefault() && st.extraSetDefault && validFeeCat(st.extraCat)) {
+      try { await savePrefs({fee_category_id: +st.extraCat}); }
+      catch(e) { st.extraPrefFailed = true; }
+    }
+  };
+  const buildFees = async (base, parts, payer) => {
+    const n=Number(st.extraFee||0); if(!Number.isFinite(n)||n<0||Math.abs(n*100-Math.round(n*100))>1e-7)throw new Error('手續費須為非負數，最多兩位小數。');if(!n)return [];
+    const cat=feeCategory();if(!cat)throw new Error('請選擇手續費的支出分類，或至設定 › 記帳預設指定預設分類。');
+    const A=acct(+st.acc), mode=st.split?st.extraMode:'self';if(!A||isDebt(A))throw new Error('手續費請選一般付款帳戶。');
+    if(mode==='self')payer=null;
+    let weights=mode==='same'?parts.map(p=>[p.person_id,p.amount]):mode==='custom'?splitKeys().map(k=>[k==='me'?null:+k,Number(st.extraValues[k]??0)]):[[null,1]];
+    if(mode==='custom'&&(weights.some(([k,v])=>!Number.isFinite(v)||v<0||(k!==null&&!S.cpMap.has(k)))||(st.extraShare==='ratio'?Math.abs(weights.reduce((a,p)=>a+p[1],0)-100)>1e-7:weights.some(([,v])=>Math.abs(v*100-Math.round(v*100))>1e-7)||Math.abs(weights.reduce((a,p)=>a+p[1],0)-n)>1e-7)))throw new Error(st.extraShare==='ratio'?'手續費比例合計須為100%。':'手續費分攤金額合計須等於手續費，最多兩位小數。');
+    const sum=weights.reduce((a,p)=>a+p[1],0), cents=Math.round(n*100);if(!(sum>0))throw new Error('分攤比例無效');
+    const shares=weights.map(([person_id,w])=>({person_id,amount:mode==='custom'&&st.extraShare==='custom'?Math.round(w*100):Math.floor(cents*w/sum),frac:cents*w/sum-Math.floor(cents*w/sum)}));let left=cents-shares.reduce((a,p)=>a+p.amount,0);[...shares].sort((a,b)=>b.frac-a.frac).slice(0,left).forEach(p=>p.amount++);const ps=shares.map(({person_id,amount})=>({person_id,amount:amount/100}));const mine=ps.find(p=>p.person_id===null)?.amount||0;
+    const b={ledger_id:S.ledger.id,occurred_at:base.occurred_at,posted_on:base.posted_on??null,project_id:base.project_id??null,payee_id:base.payee_id??null,category_id:cat.id,memo:(base.memo||'消費')+'－手續費',fee_split_mode:mode};
+    if(mode==='self')return [{...b,kind:'expense',account_id:A.id,amount:n}];
+    const sid=newId(), details={version:1,payer_id:payer,method:mode==='custom'?st.extraShare:'ratio',participants:ps,account_id:A.id,values:Object.fromEntries(weights.map(([k,w])=>[k??'me',mode==='custom'?w:w/sum*100]))};
+    const out=[{...b,split_id:sid,kind:'expense',account_id:payer===null?A.id:await debtFor('payable',A.currency),counterparty_id:payer,amount:mine,split_total:n,split_details:details}];
+    if(payer===null){const others=ps.filter(p=>p.person_id!==null&&p.amount>0);if(others.length){const recv=await debtFor('receivable',A.currency);for(const p of others)out.push({...b,split_id:sid,kind:'transfer',account_id:A.id,to_account_id:recv,amount:p.amount,to_amount:p.amount,counterparty_id:p.person_id});}}return out;
+  };
   const splitBlock = () => `<label class="toggle splittoggle"><input type="checkbox" id="fsplit" ${st.split?'checked':''}> 和別人分攤這筆</label>${st.split?`<div class="card splitcard"><div class="splitpeoplehead"><label>和誰分攤（可複選）</label><span class="hint">已選擇 ${splitKeys().length-1} 人</span></div><div class="splitpeople" role="group" aria-label="分攤對象">${S.cps.filter(c=>!c.hidden || splitKeys().includes(String(c.id))).map(c=>`<button type="button" class="splitperson" data-mperson="${c.id}" aria-pressed="${splitKeys().includes(String(c.id))}">${esc(c.name)}${splitKeys().includes(String(c.id))?'<span aria-hidden="true">✓</span>':''}</button>`).join('')}</div><div class="two"><input id="fmnew" placeholder="新對象名字"><button type="button" class="btn ghost" id="fmadd">新增對象</button></div><div class="field"><label>誰付的錢</label><select id="fmpayer">${splitKeys().map(k=>`<option value="${k}" ${String(st.splitPayerId||'me')===k?'selected':''}>${esc(personName(k))}</option>`).join('')}</select></div><div class="field"><label>分攤方式</label><div class="seg">${[['half','平均'],['custom','自訂金額'],['ratio','比例 %']].map(([k,n])=>`<button type="button" data-share="${k}" aria-pressed="${st.splitShare===k}">${n}</button>`).join('')}</div></div>${splitKeys().map(k=>`<div class="field"><label>${esc(personName(k))} ${st.splitShare==='ratio'?'比例 %':'負擔金額'}</label>${st.splitShare==='half'?`<span data-mamount="${k}"></span>`:`<input data-mvalue="${k}" inputmode="decimal" value="${esc(st.splitValues?.[k]??0)}">`}</div>`).join('')}<div id="splitsum" class="hint"></div></div>`:''}`;
   const drawSplit = root => { const el=$('#splitsum',root); if(!el)return; const c=splitCalc(); $$('[data-mamount]',root).forEach((e,i)=>e.textContent=money(c.parts[i].amount)); el.textContent=c.ok?`我的支出 ${money(c.mine)}；全案 ${money(c.total)}；${st.splitPayerId && st.splitPayerId!=='me'?'我的應付 '+money(c.mine):'我的應收 '+money(c.total-c.mine)}`:'請確認分攤對象、金額合計及比例（100%）。'; };
   // 設為定期：支出、收入、轉帳、投資買進（分攤、借貸、分錄、賣出、當沖不支援）
@@ -3673,7 +3709,7 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
           <div style="display:flex;gap:6px"><select id="ffxc" style="flex:0 0 6.5em">${[...new Set([st.fxCur, ...S.accts.map(x => x.currency || 'TWD'), 'USD', 'JPY', 'KRW', 'VND', 'THB', 'EUR', 'CNY', 'HKD', 'SGD', 'AUD', 'GBP'])].filter(c => c && c !== 'TWD').map(c => `<option ${c === st.fxCur ? 'selected' : ''}>${c}</option>`).join('')}</select>
           <input id="ffxa" class="num" inputmode="decimal" placeholder="例如 648100" value="${esc(st.fxAmt)}"></div><span class="hint" id="ffxr"></span></div>` : ''}
         ${isDebt(a) && !st.split ? `<div class="field"><label for="fcp">借貸對象（${st.mode === 'expense' ? '誰代付' : '誰'}）</label><select id="fcp">${cpOptions(st.cp)}</select></div><div class="field" id="fcpnw" hidden><label for="fcpn">新對象名字</label><input id="fcpn"></div>` : ''}
-        ${st.mode === 'expense' ? splitBlock() : ''}`;
+        ${st.mode === 'expense' ? splitBlock()+feeBlock() : ''}`;
       if (false) body = body.replace(/<div class="field"><label for="facc">[\s\S]*?<\/select><\/div>/, '');
     } else if (st.mode === 'transfer') {
       const A = acct(+st.from), B = acct(+st.to);
@@ -3794,6 +3830,7 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
       Object.assign(st.rec, { start_date: st.when, days: st.rec.freq === 'weekly' ? [d.getDay()] : [d.getDate()], month: d.getMonth() + 1 }); render(); });
     recPreview();
     const grab = () => {
+      if(g('fextra'))st.extraFee=g('fextra').value; if(g('fextraCat'))st.extraCat=g('fextraCat').value; if(g('fextraDefault'))st.extraSetDefault=g('fextraDefault').checked; if(g('fextraMode'))st.extraMode=g('fextraMode').value; $$('[data-extra-person]',root).forEach(e=>st.extraValues[e.dataset.extraPerson]=e.value);
       st.amount = g('famt')?.value ?? st.amount; st.when = g('fwhen')?.value || st.when; st.memo = g('fmemo')?.value ?? st.memo; const nlv = v => v === '' || v === '__new' ? v : +v; if (g('fpayee')) { st.payee = nlv(g('fpayee').value); st.payeeNew = g('fpayeen').value; } if (g('fproj')) { st.project = nlv(g('fproj').value); st.projectNew = g('fprojn').value; } if (g('fmemo2')) st.memo2 = g('fmemo2').value; if (g('fpost')) st.posted = g('fpost').value;
       if (st.rec?.on && g('frn')) { st.rec.name = g('frn').value; recurSchedGrab(root, st.rec); }
       if (g('ffxa')) { st.fxAmt = g('ffxa').value; st.fxCur = g('ffxc').value; }
@@ -3813,6 +3850,12 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
       if (g('ftax')) st.tax = g('ftax').value; if (g('ftotal')) st.total = g('ftotal').value;
       if (g('fcost')) st.cost = g('fcost').value;
     };
+    if(g('fextraMode'))g('fextraMode').onchange=()=>{grab();render();};
+    $$('[data-extra-share]',root).forEach(e=>e.onclick=()=>{grab();if(st.extraShare!==e.dataset.extraShare){st.extraShare=e.dataset.extraShare;st.extraValues={};}render();});
+    const extraPartsSum=()=>{const el=g('fextraPartsSum');if(!el)return;const vals=$$('[data-extra-person]',root).map(e=>Number(e.value));const total=vals.reduce((a,b)=>a+b,0), target=st.extraShare==='ratio'?100:Number(g('fextra')?.value||0);el.textContent=st.extraShare==='ratio'?`已分配 ${total}% / 100%`:`已分配 ${money(total)} / ${money(target)}`;el.textContent+=vals.every(v=>Number.isFinite(v)&&v>=0)&&Math.abs(total-target)<1e-7?'（已分配完成）':'（請確認合計）';};
+    $$('[data-extra-person]',root).forEach(e=>e.addEventListener('input',extraPartsSum));g('fextra')?.addEventListener('input',extraPartsSum);extraPartsSum();
+    const extraSum=()=>{if(g('fextraCatBox'))g('fextraCatBox').hidden=!(Number(g('fextra')?.value)>0);if(g('fextrasum'))g('fextrasum').textContent='支出合計 '+money((Number(g('famt')?.value)||0)+(Number(g('fextra')?.value)||0),acct(+st.acc)?.currency||'TWD');};
+    g('fextra')?.addEventListener('input',extraSum);g('famt')?.addEventListener('input',extraSum);extraSum();
     drawHold = () => {
       const el = g('invhold'); if (!el) return; const h = st.hold, I = acct(+st.inv);
       if (!I) { el.textContent = ''; return; }
@@ -3854,7 +3897,7 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
     $$('[data-side]', root).forEach(b => b.onclick = () => { grab(); st.side = b.dataset.side; Object.assign(st, { costTouched: false, cost: '', totalTouched: false, taxTouched: false, tax: '' }); render(); });
     const sp = g('fsplit');
     if(sp) sp.onchange=()=>{grab();st.split=sp.checked;st.splitPeople??=[];render();};
-    $$('[data-mperson]',root).forEach(e=>e.onclick=()=>{grab();const k=+e.dataset.mperson;st.splitPeople=e.getAttribute('aria-pressed')!=='true'?[...new Set([...(st.splitPeople||[]),k])]:(st.splitPeople||[]).filter(v=>v!==k);if(!splitKeys().includes(String(st.splitPayerId)))st.splitPayerId='me';st.splitPayer=st.splitPayerId==='me'?'me':'them';render();});
+    $$('[data-mperson]',root).forEach(e=>e.onclick=()=>{grab();const k=+e.dataset.mperson;st.splitPeople=e.getAttribute('aria-pressed')!=='true'?[...new Set([...(st.splitPeople||[]),k])]:(st.splitPeople||[]).filter(v=>v!==k);for(const key of Object.keys(st.extraValues))if(!splitKeys().includes(key))delete st.extraValues[key];if(!splitKeys().includes(String(st.splitPayerId)))st.splitPayerId='me';st.splitPayer=st.splitPayerId==='me'?'me':'them';render();});
     if(g('fmadd'))g('fmadd').onclick=async()=>{try{grab();const k=await resolvePerson('__new',g('fmnew').value);st.splitPeople=[...new Set([...(st.splitPeople||[]),k])];render();}catch(e){toast(e.message);}};
     if(g('fmpayer'))g('fmpayer').onchange=()=>{grab();st.splitPayerId=g('fmpayer').value;st.splitPayer=st.splitPayerId==='me'?'me':'them';render();};
     $$('[data-share]',root).forEach(b=>b.onclick=()=>{grab();const c=splitCalc();st.splitShare=b.dataset.share;st.splitValues=Object.fromEntries(splitKeys().map((k,i)=>[k,st.splitShare==='ratio'?(c.total?+(c.parts[i].amount/c.total*100).toFixed(6):0):c.parts[i].amount]));if(st.splitShare==='ratio')st.splitValues.me=+(100-splitKeys().slice(1).reduce((a,k)=>a+st.splitValues[k],0)).toFixed(6);render();});
@@ -3898,9 +3941,9 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
     const cp2 = g('fcopy'); if (cp2) cp2.onclick = () => openForm({ tx, copy: true });
     const del = g('fdel');
     if (del) del.onclick = async () => {
-      if (!del.dataset.armed) { del.dataset.armed = 1; del.textContent = tx.split_id ? '再按一次刪除整組分攤' : '再按一次刪除'; setTimeout(() => { if (del.isConnected) { delete del.dataset.armed; del.textContent = '刪除'; } }, 3000); return; }
+      if (!del.dataset.armed) { del.dataset.armed = 1; del.textContent = st.extraOld ? '再按一次刪除（含手續費，不可復原）' : tx.split_id ? '再按一次刪除整組分攤' : '再按一次刪除'; setTimeout(() => { if (del.isConnected) { delete del.dataset.armed; del.textContent = '刪除'; } }, 3000); return; }
       // 先留一份，刪除後幾秒內可以復原（重新寫回，id 會換新）
-      const keep = tx.split_id ? (await sb.from('transactions').select('*').eq('split_id', tx.split_id)).data : (await sb.from('transactions').select('*').eq('id', tx.id)).data;
+      const keep = st.extraOld ? null : tx.split_id ? (await sb.from('transactions').select('*').eq('split_id', tx.split_id)).data : (await sb.from('transactions').select('*').eq('id', tx.id)).data;
       const { error } = tx.split_id ? await sb.from('transactions').delete().eq('split_id', tx.split_id) : await sb.from('transactions').delete().eq('id', tx.id);
       if (error) return fail(error); await reloadAll(); closeSheet();
       toast(tx.split_id ? '已刪除整組分攤' : '已刪除', 7000, keep?.length ? { label: '復原', run: async () => {
@@ -3910,10 +3953,12 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
     };
     // 電腦版新增紀錄：存檔後表單留著（同一個分頁、帳戶、分類、日期），清空金額和備註方便連續記帳
     const afterSave = async msg => {
+      if(st.extraPrefFailed) { msg += "（手續費預設未儲存，請至記帳預設重試）"; st.extraPrefFailed=false; }
       await reloadAll();
       if (!(isDesk() && !tx)) { closeSheet(); toast(msg); return; }
       Object.assign(st, { amount: '', to_amount: '', memo: '', memo2: '', memo2Touched: false, split: false, splitPeople: [], splitPayerId: 'me', splitPayer: 'me', splitShare: 'half', splitValues: {}, mine: '', payee: '', project: '', payeeNew: '', projectNew: '', more: false,
         qty: '', price: '', fee: '', tax: '', total: '', cost: '', feeTouched: false, taxTouched: false, totalTouched: false, costTouched: false, fromTotal: false, stock: '', hold: null, posted: '' });
+      Object.assign(st,{extraFee:'',extraMode:'same',extraValues:{},extraShare:'ratio',extraOld:false,extraCat:validFeeCat(S.prefs?.fee_category_id),extraOriginalCat:null,extraSetDefault:true});
       if (st.rec) st.rec.on = false;
       const n = toLocalInput(new Date()); st.time = n.slice(11);
       render(); toast(msg + '，可以繼續記下一筆', 2500);
@@ -3926,6 +3971,7 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
       // 只選日期；時間沿用原紀錄（新紀錄用打開表單的當下），同一天的先後順序不會亂
       const when = new Date(`${st.when}T${st.time || '12:00'}`); if (!st.when || isNaN(when)) return err('請選日期。');
       const wantRec = st.rec?.on && recOK();
+      if(wantRec && Number(st.extraFee)>0)return err('附加手續費暫不支援建立定期紀錄，請取消定期設定。');
       if (wantRec) { if (!st.rec.name.trim()) return err('請輸入定期紀錄名稱。'); const se = recurSchedCheck(st.rec); if (se) return err('定期設定：' + se); }
       const row = { occurred_at: when.toISOString(), memo: st.memo.trim() || null };
       if (showAmt && st.mode !== 'other' && !(amt >= 0)) return err('請輸入金額（可以是 0，不能是負數）。');
@@ -3958,8 +4004,7 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
             if(others.length){const recv=await debtFor('receivable',A.currency);for(const p of others)rows.push({...base,...fxPart(p.amount),kind:'transfer',account_id:A.id,to_account_id:recv,to_amount:p.amount,amount:p.amount,counterparty_id:p.person_id,memo:(st.memo2Touched?st.memo2:row.memo)||row.memo});}
           }else{const pay=await debtFor('payable',A.currency);rows.push({...base,kind:'expense',account_id:pay,amount:mine,counterparty_id:payer,split_total:total,split_details:details});}
           // 先寫入新的，成功後才刪舊的：中途失敗頂多多一份，不會整筆消失
-          const ins = await sb.from('transactions').insert(rows); if (ins.error) throw ins.error;
-          if (tx) { const d = tx.split_id ? await sb.from('transactions').delete().eq('split_id', tx.split_id) : await sb.from('transactions').delete().eq('id', tx.id); if (d.error) throw d.error; }
+          await saveLinked(rows,await buildFees(base,parts,payer));
           LS.set('splitCp', parts.find(p=>p.person_id!==null)?.person_id);
           if (st.splitPayer === 'me') { const last = LS.get('last', {}); last.expense = +st.acc; LS.set('last', last); }
           await afterSave(tx ? '已更新分攤' : '已記下多人分攤');
@@ -4030,7 +4075,8 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
         if (st.mode !== 'other') row.posted_on = cardIn() && st.posted && st.posted !== st.when ? st.posted : null;
         if (S.fxReady && st.mode !== 'other') Object.assign(row, fxOK && st.mode === 'expense' ? { fx_currency: st.fxCur, fx_amount: fxA } : { fx_currency: null, fx_amount: null });
         let r;
-        if (tx?.split_id) {   // 原本是分攤，改成一般紀錄：整組換成這一筆
+        if ((st.mode==='expense' && String(st.extraFee).trim()) || st.extraOld) { if(st.mode!=='expense' && st.extraOld) throw new Error('請先取消手續費再變更交易類型。'); await saveLinked([{...row,ledger_id:S.ledger.id}],await buildFees(row,[{person_id:null,amount:amt}],null)); r={}; }
+        else if (tx?.split_id) {   // 原本是分攤，改成一般紀錄：整組換成這一筆
           r = await sb.from('transactions').insert({ ...row, ledger_id: S.ledger.id, split_id: null, split_total: null });   // 先寫新的再刪舊的
           if (!r.error) { const d = await sb.from('transactions').delete().eq('split_id', tx.split_id); if (d.error) throw d.error; }
         } else r = tx ? await sb.from('transactions').update(row).eq('id', tx.id) : await sb.from('transactions').insert({ ...row, ledger_id: S.ledger.id });
@@ -4080,9 +4126,9 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
       const fxs = data.filter(t => +t.fx_amount > 0); if (fxs.length) Object.assign(st, { fxCur: fxs[0].fx_currency, fxAmt: String(+fxs.reduce((a, t) => a + +t.fx_amount, 0).toFixed(2)) });
       if (!copy) Object.assign(st, { when: lts2.slice(0, 10), time: lts2.slice(11) });
       if (!st.cat) st.cat = catTops('expense')[0]?.id;
-      render();
+      loadFee(ref.id).then(render).catch(fail);
     });
-  } else render();
+  } else if(src) loadFee(src.id).then(render).catch(fail); else render();
 }
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); }));
 
