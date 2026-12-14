@@ -304,6 +304,18 @@ body.sorting{user-select:none;-webkit-user-select:none;cursor:grabbing}
 #sheet .panel{background:var(--surface);width:100%;max-width:640px;max-height:92%;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;border-radius:18px 18px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom,0px));transform:translateY(24px);transition:transform .2s}
 #sheet.open .panel{transform:none}
 .sheethead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+
+.receipt-head-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.receipt-menu{position:relative}
+.receipt-menu>summary{list-style:none;cursor:pointer}
+.receipt-menu>summary::-webkit-details-marker{display:none}
+.receipt-menu-panel{position:absolute;right:0;top:calc(100% + 8px);z-index:30;width:max-content;max-width:calc(100vw - 36px);padding:6px;border:1px solid var(--line);border-radius:14px;background:var(--surface);box-shadow:0 8px 24px #0003}
+.receipt-menu-panel button{display:flex;align-items:center;gap:10px;width:100%;padding:12px;border:0;border-radius:9px;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer;white-space:normal}
+.receipt-menu-panel button:hover,.receipt-menu-panel button:focus-visible{background:var(--bg)}
+.receipt-feedback:has(#receiptStatus:empty):not(:has(details)):not(:has(#receiptCancel:not([hidden]))){display:none}
+.receipt-feedback{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.receipt-feedback #receiptStatus{margin:0;flex:1;min-width:120px}
+
 .sheethead h2{font-size:18px;margin:0;min-width:0;overflow-wrap:anywhere}
 .project-head-actions{display:flex;align-items:center;gap:8px;flex-shrink:0;margin-left:auto}
 .project-head-actions .iconbtn{flex-shrink:0}
@@ -3804,10 +3816,10 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
     const showAmt = st.mode !== 'invest' && !(st.mode === 'other' && tx?.trade_side);
     const sbody = $('#sheetBody'), keepTop = [sbody.scrollTop, sbody.parentElement.scrollTop];
     $('#sheetBody').innerHTML = `
-      <div class="sheethead"><div class="hd"><img src="${SHRIMP_WRITE}" alt="" width="52" height="52"><h2>${tx ? '編輯紀錄' : copy ? '複製紀錄' : '記一筆'}</h2></div><button class="iconbtn" data-close aria-label="關閉">✕</button></div>
+      <div class="sheethead"><div class="hd"><img src="${SHRIMP_WRITE}" alt="" width="52" height="52"><h2>${tx ? '編輯紀錄' : copy ? '複製紀錄' : '記一筆'}</h2></div><div class="receipt-head-actions">${!tx && !copy && st.mode==='expense' ? `<details class="receipt-menu" id="receiptMenu"><summary class="iconbtn" aria-label="收據辨識" title="收據辨識"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h4l2-3h4l2 3h4a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/></svg></summary><div class="receipt-menu-panel"><button type="button" id="receiptCamera">📷 拍照辨識</button><button type="button" id="receiptGallery">▧ 選取收據</button><button type="button" id="receiptLocal">本機 OCR 辨識（不傳送照片給 AI）</button></div></details>`:''}<button class="iconbtn" data-close aria-label="關閉">✕</button></div></div>
       <form class="form" id="txf" novalidate>
         ${st.mode === 'other' ? '' : `<div class="seg tabs5" role="group">${tabs.map(([k, n]) => `<button type="button" data-mode="${k}" aria-pressed="${st.mode === k}">${n}</button>`).join('')}</div>`}
-        ${!tx && !copy && st.mode==='expense' ? `<div class="card" style="padding:12px"><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn ghost" id="receiptCamera">📷 拍照辨識</button><button type="button" class="btn ghost" id="receiptGallery">選取收據</button></div><input hidden type="file" accept="image/*" capture="environment" id="receiptCamFile"><input hidden type="file" accept="image/*" id="receiptFile"><button type="button" class="btn ghost" id="receiptLocal">本機 OCR 辨識（不傳送照片）</button><button type="button" class="btn ghost" id="receiptCancel" hidden>取消辨識</button><p class="hint" id="receiptStatus" role="status">${esc(st.receiptStatus||'優先掃描 QR Code，再由 AI 辨識明細；本機 OCR 可另外選用。')}</p>${st.receiptRaw?`<details><summary>辨識文字</summary><pre style="white-space:pre-wrap">${esc(st.receiptRaw)}</pre></details>`:''}</div>`:''}
+        ${!tx && !copy && st.mode==='expense' ? `<input hidden type="file" accept="image/*" capture="environment" id="receiptCamFile"><input hidden type="file" accept="image/*" id="receiptFile"><div class="receipt-feedback"><p class="hint" id="receiptStatus" role="status">${esc(st.receiptStatus||'')}</p><button type="button" class="btn ghost" id="receiptCancel" hidden>取消辨識</button>${st.receiptRaw?`<details><summary>辨識文字</summary><pre style="white-space:pre-wrap">${esc(st.receiptRaw)}</pre></details>`:''}</div>`:''}
         <div class="two" id="fdates"><div class="field"><label for="fwhen">${st.mode === 'other' ? '日期' : '消費日'}</label><input id="fwhen" type="date" value="${st.when}"></div>
           <div class="field" id="fpostbox" hidden><label for="fpost">信用卡入帳日 <small class="muted">選填</small></label><input id="fpost" type="date" value="${st.posted}"></div></div>
         <p class="hint" id="fposthint" hidden style="margin:-4px 0 0">入帳日跟消費日不同時才需要填，信用卡帳單會依入帳日分期。</p>
@@ -3906,7 +3918,11 @@ function openForm({ mode, tx, loanType: lt0, cpId, accountId, side, invId, invLi
     };
     if(g('receiptCamera')) {
       let local=false, cancelled=false, worker=null, controller=null;
-      const pick=(id,isLocal)=>{local=isLocal;g(id).click();};
+      const menu=g('receiptMenu');
+      const pick=(id,isLocal)=>{menu.open=false;if(st.receiptBusy)return;local=isLocal;g(id).click();};
+      menu.addEventListener('focusout',e=>{if(e.relatedTarget&&!menu.contains(e.relatedTarget))menu.open=false;});
+      menu.addEventListener('keydown',e=>{if(e.key==='Escape'&&menu.open){e.stopPropagation();menu.open=false;menu.querySelector('summary').focus();}});
+      g('txf').addEventListener('pointerdown',()=>{menu.open=false;});
       g('receiptCamera').onclick=()=>pick('receiptCamFile',false);g('receiptGallery').onclick=()=>pick('receiptFile',false);g('receiptLocal').onclick=()=>pick('receiptFile',true);
       g('receiptCancel').onclick=()=>{cancelled=true;controller?.abort();if(worker)worker.terminate().catch(()=>{});g('receiptStatus').textContent='已取消辨識';};
       const scan=async file=>{
